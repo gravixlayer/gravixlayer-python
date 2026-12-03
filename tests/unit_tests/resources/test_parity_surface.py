@@ -499,3 +499,22 @@ class TestBillingAndUsage:
         async with AsyncGravixLayer(api_key=TEST_API_KEY, base_url=TEST_BASE_URL) as client:
             chart = await client.agents.get_usage_chart("costs")
         assert chart.summary["total_cost"] == 1.0
+
+
+def test_runtime_record_decodes_wallet_paused():
+    """The server emits wallet_paused on runtime records when wallet
+    enforcement paused the runtime."""
+    from gravixlayer.types.runtime import Runtime
+    rt = Runtime.from_api({"runtime_id": "r1", "status": "paused", "wallet_paused": True, "os": "linux", "arch": "x86_64"})
+    assert rt.wallet_paused is True
+    rt2 = Runtime.from_api({"runtime_id": "r1", "status": "running"})
+    assert rt2.wallet_paused is False
+
+
+def test_live_metrics_decodes_network_egress_drops():
+    from gravixlayer.types.runtime import RuntimeLiveMetrics
+    import dataclasses
+    fields = {f.name for f in dataclasses.fields(RuntimeLiveMetrics)}
+    assert "network_egress_drops" in fields
+    m = RuntimeLiveMetrics(network_egress_drops=9)
+    assert m.network_egress_drops == 9

@@ -126,6 +126,7 @@ class Runtime:
     os: Optional[str] = None
     arch: Optional[str] = None
     error_message: Optional[str] = None
+    wallet_paused: bool = False
 
     @classmethod
     def from_api(cls, data: Dict[str, Any]) -> "Runtime":
@@ -1026,6 +1027,7 @@ class RuntimeLiveMetrics:
     load_avg_15m: float = 0.0
     iowait_percent: float = 0.0
     kernel_version: str = ""
+    network_egress_drops: int = 0
 
 
 @dataclass

@@ -10,7 +10,11 @@
   (`{"servers": [...]}`) through at boot. `Runtime.create` passes both
   through as well.
 - The runtime record carries `os`, `arch`, and `error_message`; the last
-  holds the failure detail when a runtime enters the `error` state.
+  holds the failure detail when a runtime enters the `error` state. The
+  record also carries `wallet_paused` — true when the runtime was paused by
+  wallet enforcement rather than by an explicit lifecycle call — and live
+  metrics carry `network_egress_drops`, the count of packets dropped on
+  egress by the guest network stack.
 - `runtime.get_live_metrics` (sync and async) reads a single point-in-time
   system snapshot straight from the guest: load averages, file-descriptor
   usage, process count, kernel version, per-packet network counters, and
