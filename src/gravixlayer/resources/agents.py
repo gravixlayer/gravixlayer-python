@@ -13,6 +13,7 @@ API endpoints:
 """
 
 import io
+from urllib.parse import urlencode
 import json
 import os
 import shlex
@@ -239,6 +240,14 @@ from ..types.agents import (
     _parse_deploy_response,
     _parse_agent_endpoint,
     _parse_destroy_response,
+    Quota,
+    _QUOTA_FIELDS,
+    BillingSummary,
+    BillingHistory,
+    UsageChart,
+    _parse_billing_summary,
+    _parse_billing_history,
+    _parse_usage_chart,
 )
 
 logger = logging.getLogger(__name__)
@@ -793,6 +802,99 @@ class Agents:
             limit=page_limit,
             offset=page_offset,
         )
+
+    def get_billing_summary(
+        self,
+        month: Optional[str] = None,
+        project_id: Optional[str] = None,
+    ) -> BillingSummary:
+        """Read the account's usage and cost rollup for one billing period.
+
+        Args:
+            month: Billing period in YYYY-MM form. Defaults to the current period.
+            project_id: Scope the rollup to one project.
+        """
+        params: Dict[str, Any] = {}
+        if month:
+            params["month"] = month
+        if project_id:
+            params["project_id"] = project_id
+        endpoint = f"billing/summary?{urlencode(params)}" if params else "billing/summary"
+        response = self._make_agents_request("GET", endpoint)
+        return _parse_billing_summary(response.json())
+
+    def get_billing_history(
+        self,
+        page: Optional[int] = None,
+        page_size: Optional[int] = None,
+        start_time: Optional[str] = None,
+        end_time: Optional[str] = None,
+        runtime_id: Optional[str] = None,
+        status: Optional[str] = None,
+        project_id: Optional[str] = None,
+    ) -> BillingHistory:
+        """Read one page of the account's metered runtime sessions."""
+        params: Dict[str, Any] = {}
+        if page is not None:
+            params["page"] = page
+        if page_size is not None:
+            params["page_size"] = page_size
+        if start_time:
+            params["start_time"] = start_time
+        if end_time:
+            params["end_time"] = end_time
+        if runtime_id:
+            params["runtime_id"] = runtime_id
+        if status:
+            params["status"] = status
+        if project_id:
+            params["project_id"] = project_id
+        endpoint = f"billing/history?{urlencode(params)}" if params else "billing/history"
+        response = self._make_agents_request("GET", endpoint)
+        return _parse_billing_history(response.json())
+
+    def get_usage_chart(
+        self,
+        kind: str,
+        granularity: Optional[str] = None,
+        start_time: Optional[str] = None,
+        end_time: Optional[str] = None,
+        project_id: Optional[str] = None,
+    ) -> UsageChart:
+        """Read a time-bucketed usage series.
+
+        Args:
+            kind: One of ``runtimes``, ``cpu-hours``, ``ram-hours``,
+                ``storage``, or ``costs``.
+            granularity: One of 15m, 30m, hourly, daily, weekly, monthly,
+                quarterly. Server default daily.
+        """
+        if not kind or not kind.strip():
+            raise ValueError("kind must not be empty")
+        params: Dict[str, Any] = {}
+        if granularity:
+            params["granularity"] = granularity
+        if start_time:
+            params["start_time"] = start_time
+        if end_time:
+            params["end_time"] = end_time
+        if project_id:
+            params["project_id"] = project_id
+        endpoint = f"usage/charts/{kind}"
+        if params:
+            endpoint = f"{endpoint}?{urlencode(params)}"
+        response = self._make_agents_request("GET", endpoint)
+        return _parse_usage_chart(response.json())
+
+    def get_quota(self) -> Quota:
+        """Read the account's resource quota — tier limits and live consumption.
+
+        Returns vCPU, memory, and disk limits with current usage, plus the
+        API rate limits.
+        """
+        response = self._make_agents_request("GET", "quota")
+        result = response.json()
+        return Quota(**{k: result[k] for k in _QUOTA_FIELDS if k in result})
 
     def get(self, agent_id: str) -> AgentEndpoint:
         """Get agent endpoint information.

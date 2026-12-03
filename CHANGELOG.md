@@ -2,6 +2,38 @@
 
 ## [Unreleased]
 
+### Added
+- `runtime.create` (sync and async) accepts `wait` and `mcp`. With
+  `wait=False` the API acknowledges creation immediately and the runtime
+  boots asynchronously — the response reports status `creating` until
+  provisioning finishes. `mcp` passes an MCP attach spec
+  (`{"servers": [...]}`) through at boot. `Runtime.create` passes both
+  through as well.
+- The runtime record carries `os`, `arch`, and `error_message`; the last
+  holds the failure detail when a runtime enters the `error` state.
+- `runtime.get_live_metrics` (sync and async) reads a single point-in-time
+  system snapshot straight from the guest: load averages, file-descriptor
+  usage, process count, kernel version, per-packet network counters, and
+  disk operation counts alongside the core usage gauges.
+- `RuntimeMetrics` additionally parses `load_avg_1m`/`load_avg_5m`/
+  `load_avg_15m`, `uptime_seconds`, `process_count`, and `iowait_percent`
+  when the API reports them.
+- `agents.get_quota` (sync and async) reads the account's tier limits and
+  live consumption across vCPU, memory, disk, and the API rate limits.
+- `templates.retry_build` (sync and async) starts a fresh build from the
+  same definition as a previous one, returning the new build's id.
+- `identity.providers.list_by_type` (sync and async) lists the account's
+  providers of one type (`oauth2`, `oidc`, or `api_key`).
+- `identity.providers.list_api_keys` (sync and async) lists a provider's
+  or project's redacted API-key credentials — metadata, usage counters,
+  and revocation state; key material is never returned.
+- `agents.get_billing_summary` (sync and async) reads the account's usage
+  and cost rollup for one billing period — cpu/ram/storage hours and costs,
+  runtime counts, and per-cloud/per-region breakdowns.
+  `agents.get_billing_history` pages the metered runtime sessions, and
+  `agents.get_usage_chart` reads time-bucketed usage series for the
+  `runtimes`, `cpu-hours`, `ram-hours`, `storage`, and `costs` kinds.
+
 ### Fixed
 - `runtime.file.download_file` (sync and async) no longer fails on files
   larger than the per-request response cap. A call with no `length` (or

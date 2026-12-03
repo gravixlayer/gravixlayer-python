@@ -23,6 +23,7 @@ from ..types.snapshots import ForkResponse, _parse_fork_response
 from ..types.runtime import (
     Runtime,
     RuntimeList,
+    RuntimeLiveMetrics,
     RuntimeMetrics,
     RuntimeTimeoutResponse,
     SSHInfo,
@@ -39,6 +40,7 @@ from ..types.runtime import (
     RuntimeKillResponse,
     _validate_runtime_id,
     _validate_path,
+    _LIVE_METRICS_FIELDS,
     _METRICS_FIELDS,
     _RUNTIME_DEFAULTS,
     bind_async_client,
@@ -185,6 +187,8 @@ class AsyncRuntimes:
         provider: Optional[str] = None,
         snapshot: Optional[str] = None,
         timeout_seconds: Optional[int] = None,
+        wait: Optional[bool] = None,
+        mcp: Optional[Dict[str, Any]] = None,
     ) -> Runtime:
         """Create a new runtime instance.
 
@@ -207,6 +211,12 @@ class AsyncRuntimes:
             provider: Deprecated alias for ``cloud``.
             snapshot: Snapshot name or UUID. Mutually exclusive with an explicit
                 ``template`` other than the default ``base-small``.
+            wait: When False the API acknowledges creation immediately and the
+                runtime boots asynchronously — the response reports status
+                ``creating`` until provisioning finishes. Defaults to server
+                behaviour (wait for boot).
+            mcp: MCP servers to attach at boot, passed through verbatim, e.g.
+                ``{"servers": [{"server": "my-server", "allow": ["*"]}]}``.
         """
         if provider is not None and cloud is None:
             cloud = provider
@@ -255,6 +265,10 @@ class AsyncRuntimes:
             from ..types.storage import build_mount_spec
 
             data["mounts"] = [build_mount_spec(m) for m in mounts]
+        if wait is not None:
+            data["wait"] = wait
+        if mcp is not None:
+            data["mcp"] = mcp
 
         with telemetry.runtime_span("create", "") as span:
             if snapshot:
@@ -355,6 +369,18 @@ class AsyncRuntimes:
         response = await self._make_agents_request("GET", f"runtime/{runtime_id}/metrics")
         result = response.json()
         return RuntimeMetrics(**{k: result[k] for k in _METRICS_FIELDS if k in result})
+
+    async def get_live_metrics(self, runtime_id: str) -> RuntimeLiveMetrics:
+        """Read a single point-in-time system snapshot straight from the guest.
+
+        Unlike the metrics series this is one fresh sample: load averages,
+        file-descriptor usage, process count, kernel version, and per-packet
+        network counters alongside the core usage gauges.
+        """
+        _validate_runtime_id(runtime_id)
+        response = await self._make_agents_request("GET", f"runtime/{runtime_id}/metrics/live")
+        result = response.json()
+        return RuntimeLiveMetrics(**{k: result[k] for k in _LIVE_METRICS_FIELDS if k in result})
 
     # Command Execution Methods
 

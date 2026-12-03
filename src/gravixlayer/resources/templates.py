@@ -161,6 +161,23 @@ class Templates:
         response = self._make_agents_request("POST", "template/build", payload)
         return _parse_build_response(response.json())
 
+    def retry_build(self, build_id: str) -> TemplateBuildResponse:
+        """Start a fresh build from the same definition as a previous one.
+
+        The response carries the **new** build's id — the original build's
+        history and status are untouched.
+
+        Args:
+            build_id: The build ID whose definition is rebuilt.
+
+        Returns:
+            TemplateBuildResponse with the new build_id for status polling.
+        """
+        response = self._make_agents_request(
+            "POST", f"template/builds/{build_id}/retry"
+        )
+        return _parse_build_response(response.json())
+
     def get_build_status(self, build_id: str) -> TemplateBuildStatus:
         """Poll the status of a running template build.
 

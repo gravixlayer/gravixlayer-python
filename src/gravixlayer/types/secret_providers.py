@@ -91,3 +91,66 @@ def _parse_provider(data: Dict[str, Any]) -> SecretProvider:
 
 def _parse_secret(data: Dict[str, Any]) -> SecretInfo:
     return SecretInfo.from_api(data)
+
+@dataclass
+class IdentityAPIKey:
+    """An API-key credential in redacted form.
+
+    Key material is never returned by the list endpoint — the listing carries
+    metadata, usage counters, and revocation state.
+    """
+
+    id: str
+    provider_id: str = ""
+    account_id: str = ""
+    accessor: str = ""
+    display_hint: str = ""
+    name: str = ""
+    description: str = ""
+    scopes: List[str] = field(default_factory=list)
+    metadata: Dict[str, Any] = field(default_factory=dict)
+    expires_at: str = ""
+    max_uses: int = 0
+    use_count: int = 0
+    last_used_at: str = ""
+    last_used_ip: str = ""
+    is_active: bool = True
+    revoked_at: str = ""
+    revoked_reason: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+
+    @classmethod
+    def from_api(cls, data: Dict[str, Any]) -> "IdentityAPIKey":
+        return cls(
+            id=data.get("id", ""),
+            provider_id=data.get("provider_id", ""),
+            account_id=data.get("account_id", ""),
+            accessor=data.get("accessor", ""),
+            display_hint=data.get("display_hint", ""),
+            name=data.get("name", ""),
+            description=data.get("description", ""),
+            scopes=list(data.get("scopes") or []),
+            metadata=dict(data.get("metadata") or {}),
+            expires_at=data.get("expires_at", ""),
+            max_uses=int(data.get("max_uses", 0)),
+            use_count=int(data.get("use_count", 0)),
+            last_used_at=data.get("last_used_at", ""),
+            last_used_ip=data.get("last_used_ip", ""),
+            is_active=bool(data.get("is_active", True)),
+            revoked_at=data.get("revoked_at", ""),
+            revoked_reason=data.get("revoked_reason", ""),
+            created_at=data.get("created_at", ""),
+            updated_at=data.get("updated_at", ""),
+        )
+
+
+@dataclass
+class IdentityAPIKeyList:
+    """One page of redacted API-key credentials."""
+
+    api_keys: List[IdentityAPIKey] = field(default_factory=list)
+    total: int = 0
+    limit: int = 0
+    offset: int = 0
+

@@ -123,6 +123,9 @@ class Runtime:
     ended_at: Optional[str] = None
     ip_address: Optional[str] = None
     ssh_enabled: Optional[bool] = None
+    os: Optional[str] = None
+    arch: Optional[str] = None
+    error_message: Optional[str] = None
 
     @classmethod
     def from_api(cls, data: Dict[str, Any]) -> "Runtime":
@@ -188,6 +191,8 @@ class Runtime:
         client: Optional[Any] = None,
         snapshot: Optional[str] = None,
         timeout_seconds: Optional[int] = None,
+        wait: Optional[bool] = None,
+        mcp: Optional[Dict[str, Any]] = None,
     ) -> "Runtime":
         """
         Create a new runtime instance with simplified interface.
@@ -230,6 +235,8 @@ class Runtime:
             providers=providers,
             network_policy_ids=network_policy_ids,
             snapshot=snapshot,
+            wait=wait,
+            mcp=mcp,
         )
 
         instance = cls(
@@ -977,6 +984,48 @@ class RuntimeMetrics:
     disk_write: int = 0
     network_rx: int = 0
     network_tx: int = 0
+    load_avg_1m: float = 0.0
+    load_avg_5m: float = 0.0
+    load_avg_15m: float = 0.0
+    uptime_seconds: float = 0.0
+    process_count: int = 0
+    iowait_percent: float = 0.0
+
+
+@dataclass
+class RuntimeLiveMetrics:
+    """A single point-in-time system snapshot read straight from the guest.
+
+    Returned by ``GET /v1/agents/runtime/{id}/metrics/live`` — unlike the
+    metrics history series, this is one fresh sample with load averages,
+    file-descriptor usage, process count, kernel version, and per-packet
+    network counters alongside the core usage gauges.
+    """
+
+    cpu_usage_percent: float = 0.0
+    memory_total_bytes: int = 0
+    memory_used_bytes: int = 0
+    memory_buffers_bytes: int = 0
+    memory_cached_bytes: int = 0
+    disk_total_bytes: int = 0
+    disk_used_bytes: int = 0
+    disk_reads_completed: int = 0
+    disk_writes_completed: int = 0
+    disk_read_bytes: int = 0
+    disk_write_bytes: int = 0
+    network_rx_bytes: int = 0
+    network_tx_bytes: int = 0
+    network_rx_packets: int = 0
+    network_tx_packets: int = 0
+    process_count: int = 0
+    open_fds: int = 0
+    max_fds: int = 0
+    uptime_seconds: float = 0.0
+    load_avg_1m: float = 0.0
+    load_avg_5m: float = 0.0
+    load_avg_15m: float = 0.0
+    iowait_percent: float = 0.0
+    kernel_version: str = ""
 
 
 @dataclass
@@ -1971,6 +2020,7 @@ class Execution:
 _RUNTIME_KNOWN_FIELDS: frozenset = frozenset(f.name for f in dataclasses.fields(Runtime) if not f.name.startswith("_"))
 
 _METRICS_FIELDS: frozenset = frozenset(f.name for f in dataclasses.fields(RuntimeMetrics))
+_LIVE_METRICS_FIELDS: frozenset = frozenset(f.name for f in dataclasses.fields(RuntimeLiveMetrics))
 
 _RUNTIME_DEFAULTS: Dict[str, Any] = {
     "metadata": {},

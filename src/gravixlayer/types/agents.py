@@ -5,6 +5,7 @@ Provides dataclasses for agent builds, deployments, endpoints, and invocations.
 Types for the Gravix Layer agent build, deploy, and invoke APIs.
 """
 
+import dataclasses
 from typing import Dict, Any, List, Optional
 from dataclasses import dataclass, field
 from enum import Enum
@@ -429,3 +430,164 @@ def _parse_destroy_response(data: Dict[str, Any]) -> AgentDestroyResponse:
         agent_id=data.get("agent_id", ""),
         status=data.get("status", ""),
     )
+
+@dataclass
+class Quota:
+    """The account's resource quota: tier limits and live consumption.
+
+    Returned by ``GET /v1/agents/quota`` — vCPU, memory, and disk limits with
+    current usage, plus the API rate limits.
+    """
+
+    account_id: str = ""
+    tier_id: str = ""
+    tier_name: str = ""
+    tier_display_name: str = ""
+    is_custom_override: bool = False
+    vcpu_limit: int = 0
+    vcpu_used: int = 0
+    ram_gb_limit: int = 0
+    ram_mb_used: int = 0
+    disk_gb_limit: int = 0
+    disk_mb_used: int = 0
+    disk_mb_runtimes: int = 0
+    disk_mb_snapshots: int = 0
+    disk_mb_templates: int = 0
+    api_requests_per_min: int = 0
+    runtime_creation_per_min: int = 0
+    runtime_lifecycle_per_min: int = 0
+    created_at: str = ""
+    updated_at: str = ""
+
+
+_QUOTA_FIELDS: frozenset = frozenset(f.name for f in dataclasses.fields(Quota))
+
+@dataclass
+class BillingSummary:
+    """The account's usage and cost rollup for one billing period."""
+
+    account_id: str = ""
+    month: str = ""
+    period_start: str = ""
+    period_end: str = ""
+    total_cpu_hours: float = 0.0
+    total_ram_gb_hours: float = 0.0
+    total_storage_gb_hours: float = 0.0
+    cpu_cost: float = 0.0
+    ram_cost: float = 0.0
+    storage_cost: float = 0.0
+    total_cost: float = 0.0
+    total_runtimes: int = 0
+    active_runtimes: int = 0
+    cloud_breakdown: Dict[str, float] = field(default_factory=dict)
+    region_breakdown: Dict[str, float] = field(default_factory=dict)
+    template_breakdown: Dict[str, float] = field(default_factory=dict)
+
+
+@dataclass
+class BillingRecord:
+    """One runtime's metered session within the billing history."""
+
+    billing_id: str = ""
+    runtime_id: str = ""
+    account_id: str = ""
+    session_start: str = ""
+    session_end: str = ""
+    duration_seconds: int = 0
+    vcpu_count: int = 0
+    memory_mb: int = 0
+    storage_gb: float = 0.0
+    avg_cpu_percent: float = 0.0
+    avg_memory_percent: float = 0.0
+    total_cpu_seconds: float = 0.0
+    total_ram_gb_seconds: float = 0.0
+    storage_gb_months: float = 0.0
+    cpu_cost: float = 0.0
+    ram_cost: float = 0.0
+    storage_cost: float = 0.0
+    total_cost: float = 0.0
+    billing_status: str = ""
+    error_message: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+
+
+@dataclass
+class BillingHistory:
+    """One page of metered runtime sessions."""
+
+    records: List[BillingRecord] = field(default_factory=list)
+    page: int = 0
+    page_size: int = 0
+    total: int = 0
+    pages: int = 0
+
+
+@dataclass
+class UsageChartPoint:
+    """One time-bucketed measurement in a usage chart.
+
+    The breakdown object is present for the ``runtimes`` and ``costs`` kinds
+    and carries the composition of the bucket's value.
+    """
+
+    timestamp: str = ""
+    value: float = 0.0
+    breakdown: Dict[str, float] = field(default_factory=dict)
+
+
+@dataclass
+class UsageChart:
+    """A time-bucketed usage series.
+
+    The summary keys depend on the chart kind: runtime counts for
+    ``runtimes``, hours for ``cpu-hours``/``ram-hours``/``storage``, and
+    costs for ``costs``.
+    """
+
+    period_start: str = ""
+    period_end: str = ""
+    granularity: str = ""
+    data_points: List[UsageChartPoint] = field(default_factory=list)
+    summary: Dict[str, Any] = field(default_factory=dict)
+
+
+_BILLING_SUMMARY_FIELDS: frozenset = frozenset(f.name for f in dataclasses.fields(BillingSummary))
+_BILLING_RECORD_FIELDS: frozenset = frozenset(f.name for f in dataclasses.fields(BillingRecord))
+
+
+def _parse_billing_summary(data: Dict[str, Any]) -> BillingSummary:
+    return BillingSummary(**{k: data[k] for k in _BILLING_SUMMARY_FIELDS if k in data})
+
+
+def _parse_billing_record(data: Dict[str, Any]) -> BillingRecord:
+    return BillingRecord(**{k: data[k] for k in _BILLING_RECORD_FIELDS if k in data})
+
+
+def _parse_billing_history(data: Dict[str, Any]) -> BillingHistory:
+    return BillingHistory(
+        records=[_parse_billing_record(r) for r in (data.get("records") or [])],
+        page=int(data.get("page", 0)),
+        page_size=int(data.get("page_size", 0)),
+        total=int(data.get("total", 0)),
+        pages=int(data.get("pages", 0)),
+    )
+
+
+def _parse_usage_chart(data: Dict[str, Any]) -> UsageChart:
+    points = [
+        UsageChartPoint(
+            timestamp=p.get("timestamp", ""),
+            value=float(p.get("value", 0.0)),
+            breakdown=dict(p.get("breakdown") or {}),
+        )
+        for p in (data.get("data_points") or [])
+    ]
+    return UsageChart(
+        period_start=data.get("period_start", ""),
+        period_end=data.get("period_end", ""),
+        granularity=data.get("granularity", ""),
+        data_points=points,
+        summary=dict(data.get("summary") or {}),
+    )
+
