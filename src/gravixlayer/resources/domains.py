@@ -188,7 +188,7 @@ class Domains:
 
     def detach(self, route_id: str) -> None:
         """Detach a route: the hostname stops serving and its certificate
-        and provider objects are torn down. Idempotent."""
+        and its certificate state is cleaned up. Idempotent."""
         self._make_domains_request("DELETE", f"/routes/{route_id}")
 
     def refresh(self, route_id: str) -> DomainRoute:
