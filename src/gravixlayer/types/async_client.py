@@ -151,6 +151,49 @@ class AsyncGravixLayer:
         self.network_policies = AsyncNetworkPolicies(self)
         self.storage = AsyncStorage(self)
 
+        # Lane connections open in the background while the caller finishes
+        # constructing and reaches its first request, so a burst lands on lanes
+        # whose handshakes are already done instead of paying them mid-burst.
+        # No loop running yet (construction outside async context) defers the
+        # prime to __aenter__; errors inside the prime never reach the caller.
+        self._prime_tasks: list = []
+        self._schedule_lane_priming()
+
+    def _schedule_lane_priming(self) -> None:
+        """Drive one request per lane in the background, once per client.
+
+        Lane connections establish lazily on first use; without the prime a
+        burst's first wave pays every handshake inside the measured requests.
+        The prime overlaps those handshakes with the caller's own startup.
+        Only the lanes transport is eligible — the plain HTTP/1.1 pool dials
+        per request anyway — and a missing event loop defers to ``__aenter__``.
+        """
+        if self._prime_tasks or not isinstance(self._transport, AsyncLanesTransport):
+            return
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        endpoint = build_list_endpoint("runtime", limit=1, offset=0)
+        url = build_url(endpoint, "v1/agents", self._service_urls, self.base_url)
+        self._transport.ensure_pool(httpx.URL(url))
+        for _ in range(H2_LANES):
+            self._prime_tasks.append(asyncio.ensure_future(self._prime_lane(url)))
+
+    async def _prime_lane(self, url: str) -> None:
+        """One lane's priming request; failure is invisible to the caller.
+
+        The request exists to force the lane's connection open — the response
+        carries no information the client needs — so any error (offline,
+        bad key, server down) simply leaves the lane unprimed and the first
+        real request behaves exactly as it would have without the prime.
+        """
+        try:
+            resp = await self._http_client.get(url)
+            await resp.aread()
+        except Exception:
+            pass
+
     async def warmup(self) -> None:
         """Same as :meth:`gravixlayer.GravixLayer.warmup` but async.
 
@@ -160,6 +203,12 @@ class AsyncGravixLayer:
         endpoint = build_list_endpoint("runtime", limit=1, offset=0)
         url = build_url(endpoint, "v1/agents", self._service_urls, self.base_url)
         if isinstance(self._transport, AsyncLanesTransport):
+            # Outstanding construction-time prime tasks are already driving the
+            # lanes open; letting them finish first keeps warmup from doubling
+            # the connection establishment it came to wait for.
+            if self._prime_tasks:
+                await asyncio.gather(*self._prime_tasks, return_exceptions=True)
+                self._prime_tasks = []
             # Fill the lane pool, then drive one request per lane so every
             # connection's handshake finishes before real traffic arrives.
             self._transport.ensure_pool(httpx.URL(url))
@@ -178,9 +227,16 @@ class AsyncGravixLayer:
 
     async def aclose(self) -> None:
         """Close the underlying HTTP client and release connections."""
+        for task in self._prime_tasks:
+            if not task.done():
+                task.cancel()
+        self._prime_tasks = []
         await self._http_client.aclose()
 
     async def __aenter__(self):
+        # Construction outside a running loop found no loop to prime on;
+        # entering async context is the next chance to open the lanes early.
+        self._schedule_lane_priming()
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):

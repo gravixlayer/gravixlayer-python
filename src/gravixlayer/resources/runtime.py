@@ -24,6 +24,7 @@ from ..types.runtime import (
     RuntimeList,
     RuntimeLiveMetrics,
     RuntimeMetrics,
+    RuntimeIdleResponse,
     RuntimeTimeoutResponse,
     SSHInfo,
     SSHStatus,
@@ -176,6 +177,8 @@ class Runtimes:
         timeout_seconds: Optional[int] = None,
         wait: Optional[bool] = None,
         mcp: Optional[Dict[str, Any]] = None,
+        auto_pause: Optional[bool] = None,
+        idle_pause_seconds: Optional[int] = None,
     ) -> Runtime:
         """Create a new runtime instance.
 
@@ -265,6 +268,10 @@ class Runtimes:
             data["wait"] = wait
         if mcp is not None:
             data["mcp"] = mcp
+        if auto_pause is not None:
+            data["auto_pause"] = auto_pause
+        if idle_pause_seconds is not None:
+            data["idle_pause_seconds"] = idle_pause_seconds
 
         with telemetry.runtime_span("create", "") as span:
             if snapshot:
@@ -358,6 +365,32 @@ class Runtimes:
         response = self._make_agents_request("POST", f"runtime/{runtime_id}/timeout", data)
         result = response.json()
         return RuntimeTimeoutResponse(**result)
+
+    def set_idle_config(
+        self,
+        runtime_id: str,
+        auto_pause: Optional[bool] = None,
+        idle_pause_seconds: Optional[int] = None,
+    ) -> "RuntimeIdleResponse":
+        """Update idle auto-pause configuration for a running runtime.
+
+        At least one field is required — an empty update raises ``ValueError``
+        client-side rather than round-tripping a guaranteed 400. An unset
+        field keeps its current value. ``idle_pause_seconds`` is bounded
+        300–43200 by the server; opting out with ``auto_pause=False`` stops
+        sweep eligibility on the next cycle.
+        """
+        _validate_runtime_id(runtime_id)
+        if auto_pause is None and idle_pause_seconds is None:
+            raise ValueError("at least one of auto_pause or idle_pause_seconds is required")
+        data: Dict[str, Any] = {}
+        if auto_pause is not None:
+            data["auto_pause"] = auto_pause
+        if idle_pause_seconds is not None:
+            data["idle_pause_seconds"] = idle_pause_seconds
+        response = self._make_agents_request("POST", f"runtime/{runtime_id}/idle", data)
+        result = response.json()
+        return RuntimeIdleResponse(**result)
 
     def get_metrics(self, runtime_id: str) -> RuntimeMetrics:
         """Get current resource usage metrics for a runtime."""
@@ -860,6 +893,8 @@ class Runtimes:
         name: Optional[str] = None,
         env_vars: Optional[Dict[str, str]] = None,
         metadata: Optional[Dict[str, Any]] = None,
+        auto_pause: Optional[bool] = None,
+        idle_pause_seconds: Optional[int] = None,
     ) -> "ForkResponse":
         """Fork a running runtime into ``count`` independent children.
 
@@ -894,6 +929,10 @@ class Runtimes:
             payload["env_vars"] = env_vars
         if metadata is not None:
             payload["metadata"] = metadata
+        if auto_pause is not None:
+            payload["auto_pause"] = auto_pause
+        if idle_pause_seconds is not None:
+            payload["idle_pause_seconds"] = idle_pause_seconds
         response = self._make_agents_request(
             "POST",
             f"runtime/{runtime_id}/fork",

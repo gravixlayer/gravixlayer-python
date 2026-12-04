@@ -127,6 +127,9 @@ class Runtime:
     arch: Optional[str] = None
     error_message: Optional[str] = None
     wallet_paused: bool = False
+    auto_pause: Optional[bool] = None
+    idle_pause_seconds: Optional[int] = None
+    idle_paused: bool = False
 
     @classmethod
     def from_api(cls, data: Dict[str, Any]) -> "Runtime":
@@ -194,6 +197,8 @@ class Runtime:
         timeout_seconds: Optional[int] = None,
         wait: Optional[bool] = None,
         mcp: Optional[Dict[str, Any]] = None,
+        auto_pause: Optional[bool] = None,
+        idle_pause_seconds: Optional[int] = None,
     ) -> "Runtime":
         """
         Create a new runtime instance with simplified interface.
@@ -238,6 +243,8 @@ class Runtime:
             snapshot=snapshot,
             wait=wait,
             mcp=mcp,
+            auto_pause=auto_pause,
+            idle_pause_seconds=idle_pause_seconds,
         )
 
         instance = cls(
@@ -575,6 +582,21 @@ class Runtime:
         """Resume a paused runtime."""
         self._require_alive()
         self._client.runtime.resume(self.runtime_id)
+
+    def set_idle_config(
+        self,
+        auto_pause: Optional[bool] = None,
+        idle_pause_seconds: Optional[int] = None,
+    ) -> "RuntimeIdleResponse":
+        """Update idle auto-pause configuration on this runtime.
+
+        At least one field is required. An unset field keeps its current
+        value; the new posture takes effect on the next sweep cycle.
+        """
+        self._require_alive()
+        return self._client.runtime.set_idle_config(
+            self.runtime_id, auto_pause=auto_pause, idle_pause_seconds=idle_pause_seconds
+        )
 
     def show_info(self) -> None:
         """Display runtime information"""
@@ -1044,6 +1066,15 @@ class RuntimeTimeoutResponse:
     message: str
     timeout: Optional[int] = None
     timeout_at: Optional[str] = None
+
+
+@dataclass
+class RuntimeIdleResponse:
+    """Idle auto-pause configuration update response"""
+
+    message: str
+    auto_pause: Optional[bool] = None
+    idle_pause_seconds: Optional[int] = None
 
 
 @dataclass

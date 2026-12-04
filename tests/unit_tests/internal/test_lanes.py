@@ -541,5 +541,8 @@ class TestWarmupThroughLanes:
         )
         client = AsyncGravixLayer(api_key=TEST_API_KEY, base_url=TEST_BASE_URL)
         await client.warmup()
-        assert route.call_count == H2_LANES
+        # Construction-time priming drives one request per lane, and warmup's
+        # own verification round drives one per lane again — warmth comes from
+        # the prime, verification from warmup, and every lane sees both.
+        assert route.call_count == H2_LANES * 2
         await client.aclose()
