@@ -233,3 +233,50 @@ def make_secret_info_response(**overrides):
 
 
 IDENTITY_BASE = f"{TEST_BASE_URL}/v1/identity"
+
+
+DOMAINS_BASE = f"{TEST_BASE_URL}/v1/domains"
+
+
+def make_domain_verification_response(**overrides):
+    """Minimal valid domain verification API response."""
+    data = {
+        "id": VALID_UUID,
+        "domain": "example.com",
+        "state": "pending",
+        "verification": {
+            "type": "txt",
+            "name": "_gravixlayer-verify.example.com",
+            "value": "0123456789abcdef0123456789abcdef",
+        },
+        "verified_at": None,
+        "last_checked_at": None,
+        "last_seen_at": None,
+        "created_at": "2027-01-05T00:00:00Z",
+    }
+    data.update(overrides)
+    return data
+
+
+def make_domain_route_response(**overrides):
+    """Minimal valid domain route API response."""
+    data = {
+        "id": VALID_UUID,
+        "hostname": "app.example.com",
+        "state": "pending_dns",
+        "target": {
+            "kind": "web_service",
+            "runtime_id": VALID_UUID,
+            "port": 8080,
+            "agent_id": None,
+        },
+        "region": "us-east-1",
+        "dns": {
+            "type": "cname",
+            "name": "app.example.com",
+            "value": "customers.gravixlayer.app",
+        },
+        "created_at": "2027-01-05T00:00:00Z",
+    }
+    data.update(overrides)
+    return data

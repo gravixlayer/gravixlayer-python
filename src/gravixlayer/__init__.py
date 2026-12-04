@@ -131,6 +131,8 @@ from .resources.async_agents import (
 from .resources.async_secret_providers import AsyncProviders
 from .resources.async_identity import AsyncIdentity
 from .resources.async_network_policies import AsyncNetworkPolicies
+from .resources.domains import Domains
+from .resources.async_domains import AsyncDomains
 from .resources.storage import Storage, StorageBuckets, RuntimeMounts
 from .resources.async_storage import (
     AsyncStorage,
@@ -157,6 +159,13 @@ from .types.secret_providers import (
     SuccessResponse,
     IdentityAPIKey,
     IdentityAPIKeyList,
+)
+from .types.domains import (
+    DnsRecord,
+    DomainRoute,
+    DomainVerification,
+    RouteTarget,
+    VerifyResult,
 )
 from .types.network_policies import (
     NetworkPolicy,
@@ -326,6 +335,13 @@ __all__ = [
     # Network policies
     "NetworkPolicies",
     "AsyncNetworkPolicies",
+    "Domains",
+    "AsyncDomains",
+    "DnsRecord",
+    "DomainRoute",
+    "DomainVerification",
+    "RouteTarget",
+    "VerifyResult",
     # Storage mounts
     "Storage",
     "AsyncStorage",

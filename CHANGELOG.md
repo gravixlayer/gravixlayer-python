@@ -3,6 +3,16 @@
 ## [Unreleased]
 
 ### Added
+- Custom domains (sync and async, `client.domains`): verification
+  challenges with exact DNS instructions (`create` / `list` / `get` /
+  `verify` / `delete`), and route lifecycle (`attach` / `list_routes` /
+  `get_route` / `repoint` / `detach` / `refresh`). `verify` returns a
+  `VerifyResult` whose `records_seen` carries the exact TXT records found
+  when verification does not complete, so tenants can debug their own DNS.
+  Attach validates exactly-one-target client-side — `runtime_id` + `port`
+  for a web service or `agent_id` for an agent endpoint — before any HTTP
+  call; responses parse into typed `DomainVerification` / `DomainRoute` /
+  `DnsRecord` / `RouteTarget` objects.
 - Idle auto-pause is a first-class runtime lifecycle surface (sync and async): `runtime.create(...)` accepts `auto_pause` and `idle_pause_seconds`, runtime objects read back `auto_pause` / `idle_pause_seconds` / `idle_paused`, and `runtime.set_idle_config(runtime_id, auto_pause=..., idle_pause_seconds=...)` (plus the bound `Runtime.set_idle_config(...)`) updates the posture of a live runtime — at least one field required client-side, absent fields keep current values; `runtime.fork(...)` accepts `auto_pause` / `idle_pause_seconds` overrides — absent, children inherit the parent's posture.
 - `AsyncGravixLayer` now primes its HTTP/2 lanes in the background at construction: one lightweight request per lane opens every connection while the caller finishes starting up, so a burst's first wave no longer pays every handshake inside the measured requests. Construction without a running event loop defers the prime to context entry; prime failures never reach the caller, and `close()` cancels any prime still in flight. `warmup()` composes with the prime — it awaits outstanding priming before running its own verification round.
 - `runtime.create` (sync and async) accepts `wait` and `mcp`. With

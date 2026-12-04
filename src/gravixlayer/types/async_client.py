@@ -32,6 +32,7 @@ from ..resources.async_snapshots import AsyncSnapshots
 from ..resources.async_agents import AsyncAgents
 from ..resources.async_identity import AsyncIdentity
 from ..resources.async_network_policies import AsyncNetworkPolicies
+from ..resources.async_domains import AsyncDomains
 from ..resources.async_storage import AsyncStorage
 from .. import telemetry
 
@@ -149,6 +150,7 @@ class AsyncGravixLayer:
         self.agents = AsyncAgents(self)
         self.identity = AsyncIdentity(self)
         self.network_policies = AsyncNetworkPolicies(self)
+        self.domains = AsyncDomains(self)
         self.storage = AsyncStorage(self)
 
         # Lane connections open in the background while the caller finishes
