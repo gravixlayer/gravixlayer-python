@@ -63,6 +63,12 @@ UPLOAD_CHUNK_BYTES = 64 * 1024 * 1024
 #: ``length`` callers own the range and are served by one request.
 DOWNLOAD_CHUNK_BYTES = 64 * 1024 * 1024
 
+# Parallel range width for whole-file downloads. Ranges are absolute, so
+# concurrent readers never interfere; wide parallelism is what fills a
+# long-fat pipe a single stream cannot. Four lanes is the point past
+# which measured aggregate throughput stops growing.
+DOWNLOAD_PARALLEL_STREAMS = 4
+
 
 def _utf8_nbytes(text: str) -> int:
     """Byte length of ``text`` as UTF-8 without copying ASCII payloads."""
@@ -343,34 +349,45 @@ class RuntimeFileResource:
         mode: Optional[int] = None,
         append: bool = False,
     ) -> WriteResult:
-        """Write raw content via multipart upload (``POST .../files``).
+        """Write raw content through the streaming upload endpoint.
 
-        ``append=True`` extends the destination instead of replacing it. A
-        payload larger than the per-request part cap is split into sequential
-        appended requests and still lands as one file.
+        Bytes are the request body — no multipart framing and no per-part
+        buffering at any hop. ``append=True`` extends the destination
+        instead of replacing it. A payload larger than the per-request cap
+        is split into sequential appended requests and still lands as one
+        file. File-like objects are read a part at a time, so the payload
+        never needs to sit in memory.
         """
         _validate_runtime_id(runtime_id)
-        content = self._coerce_to_bytes(data)
         filename = os.path.basename(path)
         base: Dict[str, str] = {"path": path}
         if user:
             base["username"] = user
         if mode is not None:
             base["mode"] = _format_mode(mode)
-        chunks = max(1, -(-len(content) // UPLOAD_CHUNK_BYTES))
         written: Optional[WriteResult] = None
         with telemetry.runtime_span("file.upload", runtime_id) as span:
-            for index in range(chunks):
-                params = dict(base)
-                # The first chunk honors the caller's append flag; every
-                # later chunk must extend what the previous one wrote.
-                if index > 0 or append:
-                    params["append"] = "true"
-                endpoint = f"runtime/{runtime_id}/files?{urlencode(params)}"
-                part = content[index * UPLOAD_CHUNK_BYTES : (index + 1) * UPLOAD_CHUNK_BYTES]
-                files = {"file": (filename, part, "application/octet-stream")}
-                response = self._req("POST", endpoint, data=None, files=files)
-                written = _write_result_from_upload(response.json(), path, filename, len(content))
+            if isinstance(data, (bytes, str)):
+                content = data.encode("utf-8") if isinstance(data, str) else data
+                chunks = max(1, -(-len(content) // UPLOAD_CHUNK_BYTES))
+                for index in range(chunks):
+                    part = (
+                        content[index * UPLOAD_CHUNK_BYTES : (index + 1) * UPLOAD_CHUNK_BYTES]
+                        if chunks > 1
+                        else content
+                    )
+                    written = self._upload_part(runtime_id, base, part, index, append, path, filename, len(content))
+            else:
+                index = 0
+                total = 0
+                while True:
+                    part = data.read(UPLOAD_CHUNK_BYTES)
+                    if not part and index > 0:
+                        break
+                    total += len(part)
+                    written = self._upload_part(runtime_id, base, part, index, append, path, filename, total)
+                    index += 1
+                chunks = index
             if span is not None:
                 telemetry.record_outputs(
                     span,
@@ -382,6 +399,33 @@ class RuntimeFileResource:
                     },
                 )
             return written
+
+    def _upload_part(
+        self,
+        runtime_id: str,
+        base: Dict[str, str],
+        part: bytes,
+        index: int,
+        append: bool,
+        path: str,
+        filename: str,
+        total: int,
+    ) -> WriteResult:
+        """One raw upload request: the part bytes are the whole body."""
+        params = dict(base)
+        # The first chunk honors the caller's append flag; every
+        # later chunk must extend what the previous one wrote.
+        if index > 0 or append:
+            params["append"] = "true"
+        endpoint = f"runtime/{runtime_id}/upload?{urlencode(params)}"
+        response = self._req(
+            "POST",
+            endpoint,
+            data=None,
+            content=part,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        return _write_result_from_upload(response.json(), path, filename, total)
 
     def write_many(
         self,
@@ -809,15 +853,15 @@ class RuntimeFileResource:
             return replaced
 
     def upload_file(self, runtime_id: str, file: BinaryIO, path: Optional[str] = None) -> FileUploadResponse:
-        """Upload a file object through the legacy ``POST .../upload`` endpoint.
+        """Upload a file object through the streaming ``POST .../upload`` endpoint.
 
-        Reads are streamed in part-sized pieces; a file larger than the
-        per-request cap lands as one file through sequential appended
-        requests, so the whole payload never needs to sit in memory.
+        Reads stream as the raw request body in part-sized pieces — no
+        multipart framing and no per-part buffering at any hop. A file
+        larger than the per-request cap lands as one file through
+        sequential appended requests, so the whole payload never needs to
+        sit in memory.
         """
         _validate_runtime_id(runtime_id)
-        source_name = getattr(file, "name", None)
-        filename = os.path.basename(source_name) if source_name else "upload"
         uploaded: Optional[FileUploadResponse] = None
         with telemetry.runtime_span("file.upload_file", runtime_id) as span:
             index = 0
@@ -825,17 +869,24 @@ class RuntimeFileResource:
                 part = file.read(UPLOAD_CHUNK_BYTES)
                 if not part and index > 0:
                     break
-                data = {}
-                if path:
-                    data["path"] = path
                 # Every chunk after the first extends what the previous one
                 # wrote; each names the same destination so the server
                 # resolves the same file.
-                endpoint = f"runtime/{runtime_id}/upload"
+                params = {}
+                if path:
+                    params["path"] = path
                 if index > 0:
-                    endpoint += "?append=true"
-                files = {"file": (filename, part)}
-                response = self._req("POST", endpoint, data=data, files=files)
+                    params["append"] = "true"
+                endpoint = f"runtime/{runtime_id}/upload"
+                if params:
+                    endpoint += f"?{urlencode(params)}"
+                response = self._req(
+                    "POST",
+                    endpoint,
+                    data=None,
+                    content=part,
+                    headers={"Content-Type": "application/octet-stream"},
+                )
                 uploaded = FileUploadResponse(**response.json())
                 index += 1
             if span is not None:
@@ -874,18 +925,59 @@ class RuntimeFileResource:
             if length is not None and length > 0:
                 content = _get(offset or 0, length)
             else:
-                parts: List[bytes] = []
-                at = offset or 0
-                while True:
-                    part = _get(at, DOWNLOAD_CHUNK_BYTES)
-                    parts.append(part)
-                    at += len(part)
-                    if len(part) < DOWNLOAD_CHUNK_BYTES:
-                        break
-                content = parts[0] if len(parts) == 1 else b"".join(parts)
+                # The first chunk is the probe: a short read ends the file
+                # in one round trip — the exact small-file cost the serial
+                # loop always paid. A full chunk means the file is large, so
+                # one stat pins the exact size and the remaining ranges are
+                # exact: no speculative reads, no termination guessing.
+                # Ranges are absolute, so concurrent readers never interfere
+                # and ordered assembly is trivially correct. Parallelism is
+                # what fills a long-fat pipe a single stream cannot.
+                start = offset or 0
+                first = _get(start, DOWNLOAD_CHUNK_BYTES)
+                if len(first) < DOWNLOAD_CHUNK_BYTES:
+                    content = first
+                else:
+                    try:
+                        size = self._file_size(runtime_id, path)
+                    except Exception:
+                        size = None
+                    if size is None or size < start + len(first):
+                        # No size — or a stat inconsistent with what the
+                        # probe already read, as virtual filesystems report
+                        # size 0 for files that yield content: fall back to
+                        # serial paging for the remainder rather than
+                        # trusting a size that cannot be true.
+                        parts = [first]
+                        at = start + len(first)
+                        while True:
+                            part = _get(at, DOWNLOAD_CHUNK_BYTES)
+                            parts.append(part)
+                            at += len(part)
+                            if len(part) < DOWNLOAD_CHUNK_BYTES:
+                                break
+                        content = b"".join(parts)
+                    else:
+                        end = size
+                        ranges = [
+                            (at, min(DOWNLOAD_CHUNK_BYTES, end - at))
+                            for at in range(start + len(first), end, DOWNLOAD_CHUNK_BYTES)
+                            if end - at > 0
+                        ]
+                        with ThreadPoolExecutor(max_workers=DOWNLOAD_PARALLEL_STREAMS) as pool:
+                            rest = list(pool.map(lambda r: _get(r[0], r[1]), ranges))
+                        content = b"".join([first, *rest])
             if span is not None:
                 telemetry.record_outputs(span, {"path": path, "size": len(content)})
             return content
+
+    def _file_size(self, runtime_id: str, path: str) -> Optional[int]:
+        """Exact size of a regular file, or None when unknown/not a file."""
+        info = self.get_info(runtime_id, path)
+        if info.exists and info.info is not None and not info.info.is_dir:
+            if isinstance(info.info.size, int) and info.info.size >= 0:
+                return info.info.size
+        return None
 
     @staticmethod
     def _coerce_to_bytes(data: Union[str, bytes, BinaryIO]) -> bytes:
@@ -1004,27 +1096,35 @@ class AsyncRuntimeFileResource:
         append: bool = False,
     ) -> WriteResult:
         _validate_runtime_id(runtime_id)
-        content = self._coerce_to_bytes(data)
         filename = os.path.basename(path)
         base: Dict[str, str] = {"path": path}
         if user:
             base["username"] = user
         if mode is not None:
             base["mode"] = _format_mode(mode)
-        chunks = max(1, -(-len(content) // UPLOAD_CHUNK_BYTES))
         written: Optional[WriteResult] = None
         with telemetry.runtime_span("file.upload", runtime_id) as span:
-            for index in range(chunks):
-                params = dict(base)
-                # The first chunk honors the caller's append flag; every
-                # later chunk must extend what the previous one wrote.
-                if index > 0 or append:
-                    params["append"] = "true"
-                endpoint = f"runtime/{runtime_id}/files?{urlencode(params)}"
-                part = content[index * UPLOAD_CHUNK_BYTES : (index + 1) * UPLOAD_CHUNK_BYTES]
-                files = {"file": (filename, part, "application/octet-stream")}
-                response = await self._req("POST", endpoint, data=None, files=files)
-                written = _write_result_from_upload(response.json(), path, filename, len(content))
+            if isinstance(data, (bytes, str)):
+                content = data.encode("utf-8") if isinstance(data, str) else data
+                chunks = max(1, -(-len(content) // UPLOAD_CHUNK_BYTES))
+                for index in range(chunks):
+                    part = (
+                        content[index * UPLOAD_CHUNK_BYTES : (index + 1) * UPLOAD_CHUNK_BYTES]
+                        if chunks > 1
+                        else content
+                    )
+                    written = await self._upload_part(runtime_id, base, part, index, append, path, filename, len(content))
+            else:
+                index = 0
+                total = 0
+                while True:
+                    part = data.read(UPLOAD_CHUNK_BYTES)
+                    if not part and index > 0:
+                        break
+                    total += len(part)
+                    written = await self._upload_part(runtime_id, base, part, index, append, path, filename, total)
+                    index += 1
+                chunks = index
             if span is not None:
                 telemetry.record_outputs(
                     span,
@@ -1036,6 +1136,33 @@ class AsyncRuntimeFileResource:
                     },
                 )
             return written
+
+    async def _upload_part(
+        self,
+        runtime_id: str,
+        base: Dict[str, str],
+        part: bytes,
+        index: int,
+        append: bool,
+        path: str,
+        filename: str,
+        total: int,
+    ) -> WriteResult:
+        """One raw upload request: the part bytes are the whole body."""
+        params = dict(base)
+        # The first chunk honors the caller's append flag; every
+        # later chunk must extend what the previous one wrote.
+        if index > 0 or append:
+            params["append"] = "true"
+        endpoint = f"runtime/{runtime_id}/upload?{urlencode(params)}"
+        response = await self._req(
+            "POST",
+            endpoint,
+            data=None,
+            content=part,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        return _write_result_from_upload(response.json(), path, filename, total)
 
     async def write_many(
         self,
@@ -1349,15 +1476,15 @@ class AsyncRuntimeFileResource:
             return replaced
 
     async def upload_file(self, runtime_id: str, file: BinaryIO, path: Optional[str] = None) -> FileUploadResponse:
-        """Upload a file object through the legacy ``POST .../upload`` endpoint.
+        """Upload a file object through the streaming ``POST .../upload`` endpoint.
 
-        Reads are streamed in part-sized pieces; a file larger than the
-        per-request cap lands as one file through sequential appended
-        requests, so the whole payload never needs to sit in memory.
+        Reads stream as the raw request body in part-sized pieces — no
+        multipart framing and no per-part buffering at any hop. A file
+        larger than the per-request cap lands as one file through
+        sequential appended requests, so the whole payload never needs to
+        sit in memory.
         """
         _validate_runtime_id(runtime_id)
-        source_name = getattr(file, "name", None)
-        filename = os.path.basename(source_name) if source_name else "upload"
         uploaded: Optional[FileUploadResponse] = None
         with telemetry.runtime_span("file.upload_file", runtime_id) as span:
             index = 0
@@ -1365,17 +1492,24 @@ class AsyncRuntimeFileResource:
                 part = file.read(UPLOAD_CHUNK_BYTES)
                 if not part and index > 0:
                     break
-                data = {}
-                if path:
-                    data["path"] = path
                 # Every chunk after the first extends what the previous one
                 # wrote; each names the same destination so the server
                 # resolves the same file.
-                endpoint = f"runtime/{runtime_id}/upload"
+                params = {}
+                if path:
+                    params["path"] = path
                 if index > 0:
-                    endpoint += "?append=true"
-                files = {"file": (filename, part)}
-                response = await self._req("POST", endpoint, data=data, files=files)
+                    params["append"] = "true"
+                endpoint = f"runtime/{runtime_id}/upload"
+                if params:
+                    endpoint += f"?{urlencode(params)}"
+                response = await self._req(
+                    "POST",
+                    endpoint,
+                    data=None,
+                    content=part,
+                    headers={"Content-Type": "application/octet-stream"},
+                )
                 uploaded = FileUploadResponse(**response.json())
                 index += 1
             if span is not None:
@@ -1414,18 +1548,56 @@ class AsyncRuntimeFileResource:
             if length is not None and length > 0:
                 content = await _get(offset or 0, length)
             else:
-                parts: List[bytes] = []
-                at = offset or 0
-                while True:
-                    part = await _get(at, DOWNLOAD_CHUNK_BYTES)
-                    parts.append(part)
-                    at += len(part)
-                    if len(part) < DOWNLOAD_CHUNK_BYTES:
-                        break
-                content = parts[0] if len(parts) == 1 else b"".join(parts)
+                # Same exact-range design as the sync path: the probe chunk
+                # carries data either way, a full probe pins the size with
+                # one stat, and the remaining ranges run bounded-parallel.
+                start = offset or 0
+                first = await _get(start, DOWNLOAD_CHUNK_BYTES)
+                if len(first) < DOWNLOAD_CHUNK_BYTES:
+                    content = first
+                else:
+                    try:
+                        size = await self._file_size(runtime_id, path)
+                    except Exception:
+                        size = None
+                    if size is None or size < start + len(first):
+                        # Same guard as the sync path: a stat inconsistent
+                        # with what the probe already read cannot be true.
+                        parts = [first]
+                        at = start + len(first)
+                        while True:
+                            part = await _get(at, DOWNLOAD_CHUNK_BYTES)
+                            parts.append(part)
+                            at += len(part)
+                            if len(part) < DOWNLOAD_CHUNK_BYTES:
+                                break
+                        content = b"".join(parts)
+                    else:
+                        end = size
+                        ranges = [
+                            (at, min(DOWNLOAD_CHUNK_BYTES, end - at))
+                            for at in range(start + len(first), end, DOWNLOAD_CHUNK_BYTES)
+                            if end - at > 0
+                        ]
+                        gate = asyncio.Semaphore(DOWNLOAD_PARALLEL_STREAMS)
+
+                        async def _ranged(r):
+                            async with gate:
+                                return await _get(r[0], r[1])
+
+                        rest = await asyncio.gather(*(_ranged(r) for r in ranges))
+                        content = b"".join([first, *rest])
             if span is not None:
                 telemetry.record_outputs(span, {"path": path, "size": len(content)})
             return content
+
+    async def _file_size(self, runtime_id: str, path: str) -> Optional[int]:
+        """Exact size of a regular file, or None when unknown/not a file."""
+        info = await self.get_info(runtime_id, path)
+        if info.exists and info.info is not None and not info.info.is_dir:
+            if isinstance(info.info.size, int) and info.info.size >= 0:
+                return info.info.size
+        return None
 
     @staticmethod
     def _coerce_to_bytes(data: Union[str, bytes, BinaryIO]) -> bytes:

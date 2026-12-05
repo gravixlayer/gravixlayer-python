@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Performance
+- File uploads are raw streaming now: `file.upload` / `upload_file` (sync and async) send the payload bytes directly as the request body instead of a multipart frame, so large uploads no longer pay the multipart encode or the server-side buffered parse. Bodies at or above 1 MiB route to the HTTP/1.1 transport in both sync and async paths — multiplexed HTTP/2 lanes cap bulk transfers far below what streaming h1 sustains, while small control operations keep the lanes.
+- Whole-file downloads parallelize: `file.download_file` / `download` (sync and async) probe with the first range, pin the exact size with one metadata call only when the probe comes back full, fetch the remaining exact ranges four ways concurrently, and assemble in order. Small files still complete in a single round trip exactly as before, explicit `offset`/`length` reads are unchanged, and downloads ride the h1 bulk path. Measured against production: 512 MiB downloads at 73-100 MiB/s versus the ~55 MiB/s single-stream ceiling, byte-identical output.
+
+
 ### Added
 - Custom domains (sync and async, `client.domains`): verification
   challenges with exact DNS instructions (`create` / `list` / `get` /

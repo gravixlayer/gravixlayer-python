@@ -55,6 +55,29 @@ _LANE_LIMITS = httpx.Limits(
 
 _H2_VERSION = b"HTTP/2"
 
+#: Bodies at or above this size route to the HTTP/1.1 fallback. The
+#: pure-python HTTP/2 send path frames large bodies at a fraction of wire
+#: speed, and the multiplexing h2 buys is worthless for one large
+#: serialized body — small control-plane calls keep the h2 lanes.
+H1_BODY_BYTES = 1024 * 1024
+
+
+def _large_body(request: httpx.Request) -> bool:
+    try:
+        return int(request.headers.get("content-length", "0")) >= H1_BODY_BYTES
+    except ValueError:
+        return False
+
+
+def _bulk_transfer(request: httpx.Request) -> bool:
+    """Bulk endpoints move payload bytes in either direction, so they take
+    the h1 path regardless of request-body size: python-h2's per-frame CPU
+    cost caps large transfers far below what h1 streaming sustains. Small
+    control operations keep the h2 lanes, where multiplexing is the win."""
+    if _large_body(request):
+        return True
+    return request.method == "GET" and request.url.path.endswith("/download")
+
 _BY_INFLIGHT = attrgetter("inflight")
 
 LaneFactory = Callable[[], httpx.BaseTransport]
@@ -302,7 +325,7 @@ class LanesTransport(httpx.BaseTransport):
         if self._closed:
             raise RuntimeError("Cannot send a request, as the transport has been closed.")
         url = request.url
-        if not self._http2 or url.scheme != "https":
+        if not self._http2 or url.scheme != "https" or _bulk_transfer(request):
             return self._fallback.handle_request(request)
 
         origin = _origin_key(url)
@@ -477,7 +500,7 @@ class AsyncLanesTransport(httpx.AsyncBaseTransport):
         if self._closed:
             raise RuntimeError("Cannot send a request, as the transport has been closed.")
         url = request.url
-        if not self._http2 or url.scheme != "https":
+        if not self._http2 or url.scheme != "https" or _bulk_transfer(request):
             return await self._fallback.handle_async_request(request)
 
         origin = _origin_key(url)

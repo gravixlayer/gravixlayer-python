@@ -479,7 +479,7 @@ class TestSyncRuntimeFiles:
         write_route = mock_api.post(f"{SB}/{VALID_UUID}/files/write").mock(
             return_value=httpx.Response(200, json={})
         )
-        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/files\?").mock(
+        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload\?").mock(
             return_value=httpx.Response(
                 200, json={"files": [{"path": "/tmp/big.bin", "name": "big.bin", "type": "file"}]}
             )
@@ -490,7 +490,7 @@ class TestSyncRuntimeFiles:
         assert result.bytes_written == 1024 * 1024
 
     def test_write_file_large_append_carries_flag(self, client, mock_api):
-        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/files\?").mock(
+        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload\?").mock(
             return_value=httpx.Response(
                 200, json={"files": [{"path": "/tmp/big.bin", "name": "big.bin", "type": "file"}]}
             )
@@ -502,7 +502,7 @@ class TestSyncRuntimeFiles:
         write_route = mock_api.post(f"{SB}/{VALID_UUID}/files/write").mock(
             return_value=httpx.Response(200, json={})
         )
-        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/files\?").mock(
+        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload\?").mock(
             return_value=httpx.Response(200, json={"files": [{"path": "/tmp/log.txt"}]})
         )
         # 800 KiB of newlines JSON-encode to ~1.6 MB.
@@ -524,14 +524,14 @@ class TestSyncRuntimeFiles:
         assert result.size == 11
 
     def test_upload_append_query(self, client, mock_api):
-        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/files\?").mock(
+        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload\?").mock(
             return_value=httpx.Response(200, json={"files": [{"path": "/tmp/f.bin"}]})
         )
         client.runtime.file.upload(VALID_UUID, "/tmp/f.bin", b"data", append=True)
         assert mock_api.calls.last.request.url.params.get("append") == "true"
 
     def test_upload_over_part_cap_splits_into_appended_requests(self, client, mock_api):
-        route = mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/files\?").mock(
+        route = mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload\?").mock(
             return_value=httpx.Response(200, json={"files": [{"path": "/tmp/big.bin"}]})
         )
         chunk = 64 * 1024 * 1024
@@ -542,19 +542,21 @@ class TestSyncRuntimeFiles:
         assert second.request.url.params.get("append") == "true"
         assert _uploaded_path(first.request) == "/tmp/big.bin"
         assert _uploaded_path(second.request) == "/tmp/big.bin"
-        assert len(first.request.content) > chunk  # full 64 MiB part plus envelope
-        assert len(second.request.content) < chunk
+        # Raw streaming carries no multipart envelope: the body is exactly
+        # the part bytes.
+        assert len(first.request.content) == chunk
+        assert len(second.request.content) == 8
         assert result.size == chunk + 8
 
     def test_upload_exactly_part_cap_stays_single(self, client, mock_api):
-        route = mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/files\?").mock(
+        route = mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload\?").mock(
             return_value=httpx.Response(200, json={"files": [{"path": "/tmp/e.bin"}]})
         )
         client.runtime.file.upload(VALID_UUID, "/tmp/e.bin", b"x" * (64 * 1024 * 1024))
         assert len(route.calls) == 1
 
     def test_upload_split_honors_caller_append_on_first_part(self, client, mock_api):
-        route = mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/files\?").mock(
+        route = mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload\?").mock(
             return_value=httpx.Response(200, json={"files": [{"path": "/tmp/big.bin"}]})
         )
         client.runtime.file.upload(
@@ -691,6 +693,77 @@ class TestSyncRuntimeFiles:
         assert route.calls[0].request.url.params.get("offset") == "5"
         assert result == data[5:]
 
+    def test_download_file_parallel_exact_ranges(self, client, mock_api):
+        chunk = 64 * 1024 * 1024
+        data = bytes((i % 251 for i in range(4096))) * ((chunk * 2 + 100) // 4096 + 1)
+        data = data[: chunk * 2 + 100]
+
+        def serve(request):
+            params = request.url.params
+            off = int(params.get("offset", "0"))
+            length = params.get("length")
+            end = len(data) if length is None else min(len(data), off + int(length))
+            return httpx.Response(200, content=data[off:end])
+
+        route = mock_api.get(url__regex=rf"{SB}/{VALID_UUID}/download").mock(side_effect=serve)
+        mock_api.post(f"{SB}/{VALID_UUID}/files/info").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "exists": True,
+                    "info": {
+                        "name": "big.bin",
+                        "size": len(data),
+                        "is_dir": False,
+                        "modified_at": "2026-01-01T00:00:00Z",
+                    },
+                },
+            )
+        )
+        result = client.runtime.file.download_file(VALID_UUID, "/tmp/big.bin")
+
+        # probe + exactly two exact ranges — no speculative empty tail read
+        assert len(route.calls) == 3
+        offsets = sorted(int(c.request.url.params.get("offset", "0")) for c in route.calls)
+        assert offsets == [0, chunk, chunk * 2]
+        lengths = sorted(int(c.request.url.params.get("length", "0")) for c in route.calls)
+        assert lengths == [100, chunk, chunk]
+        assert result == data
+
+    def test_download_file_inconsistent_stat_falls_back_to_serial(self, client, mock_api):
+        # Virtual filesystems report size 0 for files that yield content:
+        # a stat contradicting the probe cannot be trusted.
+        chunk = 64 * 1024 * 1024
+        data = b"z" * (chunk + 8)
+
+        def serve(request):
+            params = request.url.params
+            off = int(params.get("offset", "0"))
+            length = params.get("length")
+            end = len(data) if length is None else min(len(data), off + int(length))
+            return httpx.Response(200, content=data[off:end])
+
+        route = mock_api.get(url__regex=rf"{SB}/{VALID_UUID}/download").mock(side_effect=serve)
+        mock_api.post(f"{SB}/{VALID_UUID}/files/info").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "exists": True,
+                    "info": {
+                        "name": "virt",
+                        "size": 0,
+                        "is_dir": False,
+                        "modified_at": "2026-01-01T00:00:00Z",
+                    },
+                },
+            )
+        )
+        result = client.runtime.file.download_file(VALID_UUID, "/proc/virt")
+
+        # serial paging: probe plus one more full read plus the short tail
+        assert len(route.calls) == 2
+        assert result == data
+
     def test_path_validation_empty(self, client, mock_api):
         with pytest.raises(ValueError, match="must not be empty"):
             client.runtime.file.read(VALID_UUID, "")
@@ -707,7 +780,7 @@ class TestSyncRuntimeFiles:
 
 class TestSyncRuntimeWrite:
     def test_write_string(self, client, mock_api):
-        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/files\?").mock(
+        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload\?").mock(
             return_value=httpx.Response(200, json=[{"path": "/tmp/f.py", "name": "f.py", "type": "file"}])
         )
         result = client.runtime.file.upload(VALID_UUID, "/tmp/f.py", "print('hi')")
@@ -715,7 +788,7 @@ class TestSyncRuntimeWrite:
         assert result.path == "/tmp/f.py"
 
     def test_upload_object_files_shape(self, client, mock_api):
-        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/files\?").mock(
+        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload\?").mock(
             return_value=httpx.Response(
                 200,
                 json={
@@ -761,14 +834,14 @@ class TestSyncRuntimeWrite:
         assert none.name == "d"
 
     def test_write_bytes(self, client, mock_api):
-        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/files\?").mock(
+        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload\?").mock(
             return_value=httpx.Response(200, json=[{"path": "/tmp/data.bin", "name": "data.bin", "type": "file"}])
         )
         result = client.runtime.file.upload(VALID_UUID, "/tmp/data.bin", b"\x00\x01\x02")
         assert result.name == "data.bin"
 
     def test_write_file_like(self, client, mock_api):
-        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/files\?").mock(
+        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload\?").mock(
             return_value=httpx.Response(200, json=[{"path": "/tmp/f.txt", "name": "f.txt", "type": "file"}])
         )
         f = io.BytesIO(b"file content")
@@ -776,7 +849,7 @@ class TestSyncRuntimeWrite:
         assert result.type == "file"
 
     def test_write_with_mode_and_user(self, client, mock_api):
-        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/files\?").mock(
+        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload\?").mock(
             return_value=httpx.Response(200, json=[{"path": "/tmp/run.sh", "name": "run.sh", "type": "file"}])
         )
         result = client.runtime.file.upload(VALID_UUID, "/tmp/run.sh", "#!/bin/bash", user="root", mode=0o755)
@@ -784,7 +857,7 @@ class TestSyncRuntimeWrite:
 
     def test_write_files_multiple(self, client, mock_api):
         """Every entry keeps its own destination, including the directory."""
-        route = mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/files").mock(
+        route = mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload").mock(
             side_effect=_echo_upload
         )
         entries = [
@@ -804,7 +877,7 @@ class TestSyncRuntimeWrite:
         ]
 
     def test_write_files_per_entry_mode(self, client, mock_api):
-        route = mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/files").mock(
+        route = mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload").mock(
             side_effect=_echo_upload
         )
         client.runtime.file.write_many(
@@ -824,7 +897,7 @@ class TestSyncRuntimeWrite:
                 return httpx.Response(403, text="permission denied")
             return _echo_upload(request)
 
-        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/files").mock(side_effect=respond)
+        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload").mock(side_effect=respond)
         entries = [
             WriteEntry(path="/workspace/ok.py", data="ok"),
             WriteEntry(path="/workspace/fail.py", data="fail"),
@@ -837,7 +910,7 @@ class TestSyncRuntimeWrite:
 
     def test_write_files_all_rejected_raises(self, client, mock_api):
         """Nothing was written, so this is a failed call rather than a report."""
-        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/files").mock(
+        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload").mock(
             return_value=httpx.Response(403, text="permission denied")
         )
         entries = [
@@ -2044,7 +2117,7 @@ class TestAsyncRuntimeState:
 class TestAsyncRuntimeWrite:
     @pytest.mark.asyncio
     async def test_write(self, mock_api):
-        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/files\?").mock(
+        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload\?").mock(
             return_value=httpx.Response(200, json=[{"path": "/tmp/f.py", "name": "f.py", "type": "file"}])
         )
         async with AsyncGravixLayer(api_key=TEST_API_KEY, base_url=TEST_BASE_URL) as client:
@@ -2053,7 +2126,7 @@ class TestAsyncRuntimeWrite:
 
     @pytest.mark.asyncio
     async def test_upload_over_part_cap_splits_into_appended_requests(self, mock_api):
-        route = mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/files\?").mock(
+        route = mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload\?").mock(
             return_value=httpx.Response(200, json={"files": [{"path": "/tmp/big.bin"}]})
         )
         chunk = 64 * 1024 * 1024
@@ -2085,7 +2158,7 @@ class TestAsyncRuntimeWrite:
 
     @pytest.mark.asyncio
     async def test_upload_object_files_shape(self, mock_api):
-        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/files\?").mock(
+        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload\?").mock(
             return_value=httpx.Response(
                 200,
                 json={
@@ -2110,7 +2183,7 @@ class TestAsyncRuntimeWrite:
 
     @pytest.mark.asyncio
     async def test_write_files(self, mock_api):
-        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/files").mock(side_effect=_echo_upload)
+        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload").mock(side_effect=_echo_upload)
         async with AsyncGravixLayer(api_key=TEST_API_KEY, base_url=TEST_BASE_URL) as client:
             entries = [
                 WriteEntry(path="/workspace/project/a.py", data="code_a"),
@@ -2129,7 +2202,7 @@ class TestAsyncRuntimeWrite:
                 return httpx.Response(403, text="permission denied")
             return _echo_upload(request)
 
-        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/files").mock(side_effect=respond)
+        mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload").mock(side_effect=respond)
         async with AsyncGravixLayer(api_key=TEST_API_KEY, base_url=TEST_BASE_URL) as client:
             entries = [
                 WriteEntry(path="/workspace/ok.py", data="ok"),
