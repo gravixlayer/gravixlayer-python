@@ -530,30 +530,74 @@ class TestSyncRuntimeFiles:
         client.runtime.file.upload(VALID_UUID, "/tmp/f.bin", b"data", append=True)
         assert mock_api.calls.last.request.url.params.get("append") == "true"
 
-    def test_upload_over_part_cap_splits_into_appended_requests(self, client, mock_api):
+    def test_upload_append_over_part_cap_stays_serial_appended(self, client, mock_api):
+        # Appending has no stable position to write at, so a large append
+        # keeps the exact serial chained shape it has always had.
         route = mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload\?").mock(
             return_value=httpx.Response(200, json={"files": [{"path": "/tmp/big.bin"}]})
         )
         chunk = 64 * 1024 * 1024
-        result = client.runtime.file.upload(VALID_UUID, "/tmp/big.bin", b"x" * (chunk + 8))
+        result = client.runtime.file.upload(VALID_UUID, "/tmp/big.bin", b"x" * (chunk + 8), append=True)
         assert len(route.calls) == 2
         first, second = route.calls
-        assert first.request.url.params.get("append") is None
+        assert first.request.url.params.get("append") == "true"
         assert second.request.url.params.get("append") == "true"
-        assert _uploaded_path(first.request) == "/tmp/big.bin"
-        assert _uploaded_path(second.request) == "/tmp/big.bin"
-        # Raw streaming carries no multipart envelope: the body is exactly
-        # the part bytes.
+        assert first.request.url.params.get("offset") is None
+        assert second.request.url.params.get("offset") is None
         assert len(first.request.content) == chunk
         assert len(second.request.content) == 8
         assert result.size == chunk + 8
 
-    def test_upload_exactly_part_cap_stays_single(self, client, mock_api):
+    def test_upload_large_parallel_writes_disjoint_positioned_ranges(self, client, mock_api):
+        route = mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload\?").mock(
+            return_value=httpx.Response(200, json={"files": [{"path": "/tmp/big.bin"}]})
+        )
+        size = 64 * 1024 * 1024 + 8
+        payload = bytes((i * 7 + 13) % 251 for i in range(size))
+        result = client.runtime.file.upload(VALID_UUID, "/tmp/big.bin", payload)
+        range_bytes = min(64 * 1024 * 1024, -(-size // 4))
+        ranges = -(-size // range_bytes)
+        assert len(route.calls) == ranges
+        # The first range carries no offset and no append — the plain
+        # truncate-and-create write; every later range carries exactly its
+        # absolute position and never an append flag.
+        ordered = sorted(route.calls, key=lambda c: int(c.request.url.params.get("offset") or 0))
+        assert ordered[0].request.url.params.get("offset") is None
+        assert ordered[0].request.url.params.get("append") is None
+        reassembled = bytearray()
+        for index, call in enumerate(ordered):
+            if index > 0:
+                assert int(call.request.url.params["offset"]) == index * range_bytes
+                assert call.request.url.params.get("append") is None
+            reassembled += call.request.content
+        # Disjoint ranges concatenated in offset order are the exact payload
+        # — the composition invariant parallel upload relies on.
+        assert bytes(reassembled) == payload
+        assert result.size == size
+
+    def test_upload_below_parallel_threshold_stays_serial(self, client, mock_api):
+        route = mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload\?").mock(
+            return_value=httpx.Response(200, json={"files": [{"path": "/tmp/s.bin"}]})
+        )
+        client.runtime.file.upload(VALID_UUID, "/tmp/s.bin", b"x" * (16 * 1024 * 1024 - 1))
+        assert len(route.calls) == 1
+        assert route.calls[0].request.url.params.get("offset") is None
+
+    def test_upload_exactly_part_cap_parallelizes_into_quarter_ranges(self, client, mock_api):
+        route = mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload\?").mock(
+            return_value=httpx.Response(200, json={"files": [{"path": "/tmp/c.bin"}]})
+        )
+        client.runtime.file.upload(VALID_UUID, "/tmp/c.bin", b"x" * (64 * 1024 * 1024))
+        # 64 MiB splits into quarter ranges of 16 MiB — full writer count.
+        assert len(route.calls) == 4
+
+    def test_upload_exactly_part_cap_parallelizes_into_quarter_ranges(self, client, mock_api):
         route = mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload\?").mock(
             return_value=httpx.Response(200, json={"files": [{"path": "/tmp/e.bin"}]})
         )
         client.runtime.file.upload(VALID_UUID, "/tmp/e.bin", b"x" * (64 * 1024 * 1024))
-        assert len(route.calls) == 1
+        # 64 MiB splits into quarter ranges of 16 MiB — full writer count.
+        assert len(route.calls) == 4
 
     def test_upload_split_honors_caller_append_on_first_part(self, client, mock_api):
         route = mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload\?").mock(
@@ -2125,20 +2169,27 @@ class TestAsyncRuntimeWrite:
             assert result.path == "/tmp/f.py"
 
     @pytest.mark.asyncio
-    async def test_upload_over_part_cap_splits_into_appended_requests(self, mock_api):
+    async def test_upload_large_parallel_writes_disjoint_positioned_ranges(self, mock_api):
         route = mock_api.post(url__regex=rf"{SB}/{VALID_UUID}/upload\?").mock(
             return_value=httpx.Response(200, json={"files": [{"path": "/tmp/big.bin"}]})
         )
-        chunk = 64 * 1024 * 1024
+        size = 64 * 1024 * 1024 + 8
+        payload = bytes((i * 7 + 13) % 251 for i in range(size))
         async with AsyncGravixLayer(api_key=TEST_API_KEY, base_url=TEST_BASE_URL) as client:
-            result = await client.runtime.file.upload(
-                VALID_UUID, "/tmp/big.bin", b"x" * (chunk + 8)
-            )
-        assert len(route.calls) == 2
-        first, second = route.calls
-        assert first.request.url.params.get("append") is None
-        assert second.request.url.params.get("append") == "true"
-        assert result.size == chunk + 8
+            result = await client.runtime.file.upload(VALID_UUID, "/tmp/big.bin", payload)
+        range_bytes = min(64 * 1024 * 1024, -(-size // 4))
+        ranges = -(-size // range_bytes)
+        assert len(route.calls) == ranges
+        ordered = sorted(route.calls, key=lambda c: int(c.request.url.params.get("offset") or 0))
+        assert ordered[0].request.url.params.get("offset") is None
+        reassembled = bytearray()
+        for index, call in enumerate(ordered):
+            if index > 0:
+                assert int(call.request.url.params["offset"]) == index * range_bytes
+                assert call.request.url.params.get("append") is None
+            reassembled += call.request.content
+        assert bytes(reassembled) == payload
+        assert result.size == size
 
     @pytest.mark.asyncio
     async def test_upload_file_splits_into_appended_requests(self, mock_api):

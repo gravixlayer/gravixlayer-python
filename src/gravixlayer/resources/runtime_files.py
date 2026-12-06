@@ -56,6 +56,11 @@ WRITE_JSON_MAX_BYTES = 1024 * 1024
 #: payload is split into sequential appended requests — append order is
 #: the file's byte order, so chunks cannot run concurrently.
 UPLOAD_CHUNK_BYTES = 64 * 1024 * 1024
+# Parallel ranged upload engages only past this size — below it a serial
+# upload is already at the round-trip floor and splitting buys nothing.
+UPLOAD_PARALLEL_MIN_BYTES = 16 * 1024 * 1024
+# Bounded writer count — measured aggregate throughput plateaus here.
+UPLOAD_PARALLEL_STREAMS = 4
 
 #: Largest file body a single read/download request returns; the guest
 #: rejects a wider range. A whole-file download pages fixed-size reads and
@@ -370,13 +375,16 @@ class RuntimeFileResource:
             if isinstance(data, (bytes, str)):
                 content = data.encode("utf-8") if isinstance(data, str) else data
                 chunks = max(1, -(-len(content) // UPLOAD_CHUNK_BYTES))
-                for index in range(chunks):
-                    part = (
-                        content[index * UPLOAD_CHUNK_BYTES : (index + 1) * UPLOAD_CHUNK_BYTES]
-                        if chunks > 1
-                        else content
-                    )
-                    written = self._upload_part(runtime_id, base, part, index, append, path, filename, len(content))
+                if not append and len(content) >= UPLOAD_PARALLEL_MIN_BYTES:
+                    written = self._upload_parallel(runtime_id, base, content, path, filename)
+                else:
+                    for index in range(chunks):
+                        part = (
+                            content[index * UPLOAD_CHUNK_BYTES : (index + 1) * UPLOAD_CHUNK_BYTES]
+                            if chunks > 1
+                            else content
+                        )
+                        written = self._upload_part(runtime_id, base, part, index, append, path, filename, len(content))
             else:
                 index = 0
                 total = 0
@@ -410,12 +418,17 @@ class RuntimeFileResource:
         path: str,
         filename: str,
         total: int,
+        offset: Optional[int] = None,
     ) -> WriteResult:
         """One raw upload request: the part bytes are the whole body."""
         params = dict(base)
-        # The first chunk honors the caller's append flag; every
-        # later chunk must extend what the previous one wrote.
-        if index > 0 or append:
+        if offset is not None:
+            # A positioned range lands at its absolute offset — mutually
+            # exclusive with append at every layer of the chain.
+            params["offset"] = str(offset)
+        elif index > 0 or append:
+            # The first chunk honors the caller's append flag; every
+            # later chunk must extend what the previous one wrote.
             params["append"] = "true"
         endpoint = f"runtime/{runtime_id}/upload?{urlencode(params)}"
         response = self._req(
@@ -426,6 +439,38 @@ class RuntimeFileResource:
             headers={"Content-Type": "application/octet-stream"},
         )
         return _write_result_from_upload(response.json(), path, filename, total)
+
+    def _upload_parallel(
+        self,
+        runtime_id: str,
+        base: Dict[str, str],
+        content: bytes,
+        path: str,
+        filename: str,
+    ) -> WriteResult:
+        """Ranged parallel upload for a large in-memory payload.
+
+        Disjoint absolute ranges write in parallel: the first range lands
+        serially so no writer races the file's creation, and every later
+        range carries its own position — completion order is irrelevant
+        because the ranges never overlap, and retrying a range is idempotent
+        because an absolute write always lands the same bytes.
+        """
+        total = len(content)
+        range_bytes = min(UPLOAD_CHUNK_BYTES, -(-total // UPLOAD_PARALLEL_STREAMS))
+        ranges = -(-total // range_bytes)
+
+        def write_range(index: int) -> WriteResult:
+            part = content[index * range_bytes : (index + 1) * range_bytes]
+            offset = index * range_bytes if index > 0 else None
+            return self._upload_part(runtime_id, base, part, index, False, path, filename, total, offset)
+
+        written = write_range(0)
+        with ThreadPoolExecutor(max_workers=min(UPLOAD_PARALLEL_STREAMS, ranges - 1)) as pool:
+            futures = [pool.submit(write_range, index) for index in range(1, ranges)]
+            for future in futures:
+                written = future.result()
+        return written
 
     def write_many(
         self,
@@ -1107,13 +1152,16 @@ class AsyncRuntimeFileResource:
             if isinstance(data, (bytes, str)):
                 content = data.encode("utf-8") if isinstance(data, str) else data
                 chunks = max(1, -(-len(content) // UPLOAD_CHUNK_BYTES))
-                for index in range(chunks):
-                    part = (
-                        content[index * UPLOAD_CHUNK_BYTES : (index + 1) * UPLOAD_CHUNK_BYTES]
-                        if chunks > 1
-                        else content
-                    )
-                    written = await self._upload_part(runtime_id, base, part, index, append, path, filename, len(content))
+                if not append and len(content) >= UPLOAD_PARALLEL_MIN_BYTES:
+                    written = await self._upload_parallel(runtime_id, base, content, path, filename)
+                else:
+                    for index in range(chunks):
+                        part = (
+                            content[index * UPLOAD_CHUNK_BYTES : (index + 1) * UPLOAD_CHUNK_BYTES]
+                            if chunks > 1
+                            else content
+                        )
+                        written = await self._upload_part(runtime_id, base, part, index, append, path, filename, len(content))
             else:
                 index = 0
                 total = 0
@@ -1147,12 +1195,17 @@ class AsyncRuntimeFileResource:
         path: str,
         filename: str,
         total: int,
+        offset: Optional[int] = None,
     ) -> WriteResult:
         """One raw upload request: the part bytes are the whole body."""
         params = dict(base)
-        # The first chunk honors the caller's append flag; every
-        # later chunk must extend what the previous one wrote.
-        if index > 0 or append:
+        if offset is not None:
+            # A positioned range lands at its absolute offset — mutually
+            # exclusive with append at every layer of the chain.
+            params["offset"] = str(offset)
+        elif index > 0 or append:
+            # The first chunk honors the caller's append flag; every
+            # later chunk must extend what the previous one wrote.
             params["append"] = "true"
         endpoint = f"runtime/{runtime_id}/upload?{urlencode(params)}"
         response = await self._req(
@@ -1163,6 +1216,46 @@ class AsyncRuntimeFileResource:
             headers={"Content-Type": "application/octet-stream"},
         )
         return _write_result_from_upload(response.json(), path, filename, total)
+
+    async def _upload_parallel(
+        self,
+        runtime_id: str,
+        base: Dict[str, str],
+        content: bytes,
+        path: str,
+        filename: str,
+    ) -> WriteResult:
+        """Ranged parallel upload for a large in-memory payload.
+
+        Disjoint absolute ranges write in parallel: the first range lands
+        serially so no writer races the file's creation, and every later
+        range carries its own position — completion order is irrelevant
+        because the ranges never overlap, and retrying a range is idempotent
+        because an absolute write always lands the same bytes.
+        """
+        total = len(content)
+        range_bytes = min(UPLOAD_CHUNK_BYTES, -(-total // UPLOAD_PARALLEL_STREAMS))
+        ranges = -(-total // range_bytes)
+
+        async def write_range(index: int) -> WriteResult:
+            part = content[index * range_bytes : (index + 1) * range_bytes]
+            offset = index * range_bytes if index > 0 else None
+            return await self._upload_part(runtime_id, base, part, index, False, path, filename, total, offset)
+
+        written = await write_range(0)
+        indexes = iter(range(1, ranges))
+
+        async def worker() -> WriteResult:
+            result = written
+            for index in indexes:
+                result = await write_range(index)
+            return result
+
+        workers = min(UPLOAD_PARALLEL_STREAMS, ranges - 1)
+        results = await asyncio.gather(*[worker() for _ in range(workers)])
+        if results:
+            written = results[-1]
+        return written
 
     async def write_many(
         self,
