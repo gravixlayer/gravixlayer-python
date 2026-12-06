@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.1.125] - 2026-12-06
 
 ### Performance
 - File uploads are raw streaming now: `file.upload` / `upload_file` (sync and async) send the payload bytes directly as the request body instead of a multipart frame, so large uploads no longer pay the multipart encode or the server-side buffered parse. Bodies at or above 1 MiB route to the HTTP/1.1 transport in both sync and async paths — multiplexed HTTP/2 lanes cap bulk transfers far below what streaming h1 sustains, while small control operations keep the lanes.
