@@ -356,6 +356,37 @@ class TestAsyncBrowser:
         assert json.loads(mock_api.calls[-1].request.content) == {"mode": "agent"}
 
     @pytest.mark.asyncio
+    async def test_async_new_browser_surface(self, mock_api):
+        mock_api.post(f"{SB}/{VALID_UUID}/browser/{BID}/wait_control").mock(
+            return_value=httpx.Response(200, json={"mode": "agent"})
+        )
+        mock_api.post(f"{SB}/{VALID_UUID}/browser/{BID}/captcha_solve").mock(
+            return_value=httpx.Response(200, json={"injected": True, "callback_fired": False, "provider": "recaptcha"})
+        )
+        mock_api.post(f"{SB}/{VALID_UUID}/browser/{BID}/action_status").mock(
+            return_value=httpx.Response(200, json={"ok": True, "state": "done"})
+        )
+        mock_api.post(f"{SB}/{VALID_UUID}/browser/{BID}/bidi_endpoint").mock(
+            return_value=httpx.Response(200, json={"port": 9333, "path": "/bidi", "token": "bt"})
+        )
+        mock_api.post(f"{SB}/{VALID_UUID}/browser/{BID}/actions/fill_form").mock(
+            return_value=httpx.Response(200, json={"ok": True, "field_results": []})
+        )
+        async with AsyncGravixLayer(api_key=TEST_API_KEY, base_url=TEST_BASE_URL) as client:
+            r = await client.runtime.browser.wait_control(VALID_UUID, BID, "agent")
+            assert r["mode"] == "agent"
+            r = await client.runtime.browser.captcha_solve(VALID_UUID, BID, "tok")
+            assert r["injected"] is True
+            r = await client.runtime.browser.action_status(VALID_UUID, BID, "k1")
+            assert r["state"] == "done"
+            r = await client.runtime.browser.bidi_endpoint(VALID_UUID, BID)
+            assert r["port"] == 9333
+            r = await client.runtime.browser.fill_form(VALID_UUID, BID, [{"target": "e1", "text": "x"}], wait=False)
+            assert r["ok"] is True
+            body = json.loads(mock_api.calls[-1].request.content)
+            assert body["wait"] is False and body["verb"] == "fill_form"
+
+    @pytest.mark.asyncio
     async def test_display_screenshot(self, mock_api):
         mock_api.post(f"{SB}/{VALID_UUID}/display/screenshot").mock(
             return_value=httpx.Response(200, json={"data": "", "format": "png"})
@@ -1669,6 +1700,108 @@ class TestSyncBrowserWavesAD:
             return_value=httpx.Response(200, json={"ok": True})
         )
         client.runtime.browser.cdp_endpoint_stop(VALID_UUID, BID)
+
+    def test_bidi_endpoint_lifecycle(self, client, mock_api):
+        mock_api.post(f"{SB}/{VALID_UUID}/browser/{BID}/bidi_endpoint").mock(
+            return_value=httpx.Response(200, json={"port": 9333, "path": "/bidi", "token": "bt"})
+        )
+        r = client.runtime.browser.bidi_endpoint(VALID_UUID, BID, port=9333)
+        assert r["token"] == "bt"
+        body = json.loads(mock_api.calls[-1].request.content)
+        assert body["port"] == 9333 and "token" not in body
+
+        mock_api.post(f"{SB}/{VALID_UUID}/browser/{BID}/bidi_endpoint/stop").mock(
+            return_value=httpx.Response(200, json={"ok": True})
+        )
+        client.runtime.browser.bidi_endpoint_stop(VALID_UUID, BID)
+
+    def test_wait_control(self, client, mock_api):
+        mock_api.post(f"{SB}/{VALID_UUID}/browser/{BID}/wait_control").mock(
+            return_value=httpx.Response(200, json={"mode": "agent"})
+        )
+        r = client.runtime.browser.wait_control(VALID_UUID, BID, "agent", timeout_ms=30_000)
+        assert r["mode"] == "agent"
+        body = json.loads(mock_api.calls[-1].request.content)
+        assert body["mode"] == "agent" and body["timeout_ms"] == 30_000
+
+    def test_captcha_solve(self, client, mock_api):
+        mock_api.post(f"{SB}/{VALID_UUID}/browser/{BID}/captcha_solve").mock(
+            return_value=httpx.Response(200, json={"injected": True, "callback_fired": True, "provider": "turnstile"})
+        )
+        r = client.runtime.browser.captcha_solve(VALID_UUID, BID, "tok123")
+        assert r["injected"] is True and r["provider"] == "turnstile"
+        body = json.loads(mock_api.calls[-1].request.content)
+        assert body["token"] == "tok123"
+
+    def test_action_status(self, client, mock_api):
+        mock_api.post(f"{SB}/{VALID_UUID}/browser/{BID}/action_status").mock(
+            return_value=httpx.Response(200, json={"ok": True, "state": "done", "command_id": "k1"})
+        )
+        r = client.runtime.browser.action_status(VALID_UUID, BID, "k1", wait_ms=5000)
+        assert r["state"] == "done"
+        body = json.loads(mock_api.calls[-1].request.content)
+        assert body["command_id"] == "k1" and body["wait_ms"] == 5000
+
+    def test_fill_form_batch(self, client, mock_api):
+        mock_api.post(f"{SB}/{VALID_UUID}/browser/{BID}/actions/fill_form").mock(
+            return_value=httpx.Response(
+                200,
+                json={"ok": True, "settled": True, "field_results": [{"field": 0, "ok": True, "error": ""}]},
+            )
+        )
+        r = client.runtime.browser.fill_form(
+            VALID_UUID,
+            BID,
+            [{"target": {"by": "label", "value": "Email"}, "text": "a@b.c"}, {"target": "e4", "totp_seed": "JBSWY3DPEHPK3PXP"}],
+        )
+        assert r["field_results"][0]["ok"] is True
+        body = json.loads(mock_api.calls[-1].request.content)
+        assert body["verb"] == "fill_form" and len(body["fields"]) == 2
+        assert body["fields"][0]["target"]["by"] == "label"
+        assert body["fields"][1]["totp_seed"] == "JBSWY3DPEHPK3PXP"
+
+    def test_action_idempotency_and_wait(self, client, mock_api):
+        mock_api.post(f"{SB}/{VALID_UUID}/browser/{BID}/actions/click").mock(
+            return_value=httpx.Response(200, json={"ok": True, "state": "running", "command_id": "k9"})
+        )
+        r = client.runtime.browser.click(VALID_UUID, BID, "e1", idempotency_key="k9", wait=False)
+        assert r["command_id"] == "k9"
+        body = json.loads(mock_api.calls[-1].request.content)
+        assert body["idempotency_key"] == "k9" and body["wait"] is False
+
+    def test_action_defaults_omit_execution_flags(self, client, mock_api):
+        mock_api.post(f"{SB}/{VALID_UUID}/browser/{BID}/actions/click").mock(
+            return_value=httpx.Response(200, json={"ok": True})
+        )
+        client.runtime.browser.click(VALID_UUID, BID, "e1")
+        body = json.loads(mock_api.calls[-1].request.content)
+        # Presence-tracking: absent wait must stay absent so the server keeps
+        # legacy synchronous behavior.
+        assert "idempotency_key" not in body and "wait" not in body
+
+    def test_open_signing_persona_blocklist(self, client, mock_api):
+        mock_api.post(f"{SB}/{VALID_UUID}/browser/open").mock(
+            return_value=httpx.Response(200, json={"browser_id": BID, "sign_public_key": "pk"})
+        )
+        r = client.runtime.browser.open(
+            VALID_UUID,
+            block_resources=["image", "media"],
+            sign_agent_url="https://keys.example.com/.well-known/http-message-signatures-directory",
+            persona="sess-42",
+        )
+        assert r["sign_public_key"] == "pk"
+        body = json.loads(mock_api.calls[-1].request.content)
+        assert body["block_resources"] == ["image", "media"]
+        assert body["persona"] == "sess-42"
+        assert "sign_key_seed" not in body
+
+    def test_fill_totp_seed(self, client, mock_api):
+        mock_api.post(f"{SB}/{VALID_UUID}/browser/{BID}/actions/fill").mock(
+            return_value=httpx.Response(200, json={"ok": True})
+        )
+        client.runtime.browser.fill(VALID_UUID, BID, "e2", text="user", totp_seed="JBSWY3DPEHPK3PXP")
+        body = json.loads(mock_api.calls[-1].request.content)
+        assert body["totp_seed"] == "JBSWY3DPEHPK3PXP"
 
     def test_approvals(self, client, mock_api):
         mock_api.post(f"{SB}/{VALID_UUID}/browser/{BID}/approvals").mock(

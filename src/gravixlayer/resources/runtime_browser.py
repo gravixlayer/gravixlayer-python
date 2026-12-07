@@ -112,6 +112,10 @@ def _open_body(
     url: str,
     captcha_policy: str = "",
     fingerprint: Optional[Dict[str, Any]] = None,
+    block_resources: Optional[List[str]] = None,
+    sign_agent_url: str = "",
+    sign_key_seed: str = "",
+    persona: str = "",
 ) -> Dict[str, Any]:
     body: Dict[str, Any] = {"engine": engine, "headless": headless}
     if profile_dir:
@@ -124,6 +128,14 @@ def _open_body(
         body["captcha_policy"] = captcha_policy
     if fingerprint:
         body["fingerprint"] = fingerprint
+    if block_resources:
+        body["block_resources"] = block_resources
+    if sign_agent_url:
+        body["sign_agent_url"] = sign_agent_url
+    if sign_key_seed:
+        body["sign_key_seed"] = sign_key_seed
+    if persona:
+        body["persona"] = persona
     return body
 
 
@@ -150,6 +162,8 @@ def _act(
     force: bool = False,
     settle_timeout_ms: int = 0,
     target_timeout_ms: int = 0,
+    idempotency_key: str = "",
+    wait: Optional[bool] = None,
 ) -> Dict[str, Any]:
     body: Dict[str, Any] = {
         "verb": verb,
@@ -162,6 +176,12 @@ def _act(
     if target is not None:
         body["target"] = _target(target)
     body.update(extra)
+    if idempotency_key:
+        body["idempotency_key"] = idempotency_key
+    if wait is not None:
+        # Presence-tracked on the wire: absent preserves synchronous behavior;
+        # explicit False opts into async execution collected via action_status.
+        body["wait"] = wait
     return body
 
 
@@ -226,6 +246,10 @@ class RuntimeBrowserResource:
         url: str = "",
         captcha_policy: str = "",
         fingerprint: Optional[Dict[str, Any]] = None,
+        block_resources: Optional[List[str]] = None,
+        sign_agent_url: str = "",
+        sign_key_seed: str = "",
+        persona: str = "",
     ) -> Dict[str, Any]:
         """Open a browser. Headed by default — the window is on the runtime's
         display, so ``view()`` and pixel actions work on it.
@@ -236,7 +260,10 @@ class RuntimeBrowserResource:
         ``locale``, ``timezone_id``, ``geolocation_*``, ``mobile``)."""
         _validate_runtime_id(runtime_id)
         return self._j(
-            "POST", f"runtime/{runtime_id}/browser/open", _open_body(engine, headless, profile_dir, args, url, captcha_policy, fingerprint)
+            "POST", f"runtime/{runtime_id}/browser/open", _open_body(
+                engine, headless, profile_dir, args, url, captcha_policy, fingerprint,
+                block_resources, sign_agent_url, sign_key_seed, persona,
+            )
         )
 
     def close(self, runtime_id: str, browser_id: str) -> Dict[str, Any]:
@@ -389,6 +416,8 @@ class RuntimeBrowserResource:
         settle_timeout_ms: int = 0,
         force: bool = False,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Click an element (ref/selector/coords) — resolve, actionability,
         dispatch, settle."""
@@ -406,6 +435,8 @@ class RuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -420,6 +451,8 @@ class RuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Double-click an element."""
         _validate_runtime_id(runtime_id)
@@ -436,6 +469,8 @@ class RuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -449,6 +484,8 @@ class RuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Move the pointer onto an element (triggers :hover / tooltips)."""
         _validate_runtime_id(runtime_id)
@@ -465,6 +502,8 @@ class RuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -476,15 +515,20 @@ class RuntimeBrowserResource:
         text: str = "",
         target_id: str = "",
         secret_ref: str = "",
+        totp_seed: str = "",
         settle: bool = True,
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Clear + insert text. ``secret_ref`` types from the secrets store so the
         value never crosses the client."""
         _validate_runtime_id(runtime_id)
         extra: Dict[str, Any] = {"secret_ref": secret_ref} if secret_ref else {"text": text}
+        if totp_seed:
+            extra["totp_seed"] = totp_seed
         return self._action(
             runtime_id,
             browser_id,
@@ -498,6 +542,8 @@ class RuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -513,6 +559,8 @@ class RuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         _validate_runtime_id(runtime_id)
         return self._action(
@@ -528,6 +576,8 @@ class RuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -542,6 +592,8 @@ class RuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         _validate_runtime_id(runtime_id)
         return self._action(
@@ -557,6 +609,8 @@ class RuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -570,6 +624,8 @@ class RuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         _validate_runtime_id(runtime_id)
         return self._action(
@@ -585,6 +641,8 @@ class RuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -600,6 +658,8 @@ class RuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Scroll — page-level by default, or the element's box when targeted."""
         _validate_runtime_id(runtime_id)
@@ -616,6 +676,8 @@ class RuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -843,6 +905,8 @@ class RuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Pick a ``<select>`` option by value, label text, or index."""
         _validate_runtime_id(runtime_id)
@@ -859,6 +923,8 @@ class RuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -872,6 +938,8 @@ class RuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Check a checkbox/radio — a real click, only when state differs."""
         _validate_runtime_id(runtime_id)
@@ -888,6 +956,8 @@ class RuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -901,6 +971,8 @@ class RuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Uncheck a checkbox — no-op when already unchecked."""
         _validate_runtime_id(runtime_id)
@@ -917,6 +989,8 @@ class RuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -930,6 +1004,8 @@ class RuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Move DOM focus onto an element."""
         _validate_runtime_id(runtime_id)
@@ -946,6 +1022,8 @@ class RuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -959,6 +1037,8 @@ class RuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Remove DOM focus from an element."""
         _validate_runtime_id(runtime_id)
@@ -975,6 +1055,8 @@ class RuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -988,6 +1070,8 @@ class RuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Scroll an element into the viewport (nearest block/inline)."""
         _validate_runtime_id(runtime_id)
@@ -1004,6 +1088,8 @@ class RuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -1018,6 +1104,8 @@ class RuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Drag ``target`` onto ``drop_target`` — stepped pointer move so
         intermediate ``dragover`` handlers fire."""
@@ -1035,6 +1123,8 @@ class RuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -1049,6 +1139,8 @@ class RuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Set files on a ``<input type=file>`` element. ``paths`` are guest
         paths — ship customer files first via the files API ``write``."""
@@ -1066,6 +1158,8 @@ class RuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -1212,6 +1306,108 @@ class RuntimeBrowserResource:
         """Tear down the CDP bridge."""
         _validate_runtime_id(runtime_id)
         return self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/cdp_endpoint/stop", {})
+
+    def bidi_endpoint(self, runtime_id: str, browser_id: str, port: int = 0, token: str = "") -> Dict[str, Any]:
+        """Start a tokened WebDriver-BiDi WebSocket endpoint → ``{port, path, token}`` —
+        the attach point for BiDi-speaking drivers. Same endpoint mechanics as
+        ``cdp_endpoint``: token-gated, loopback on the runtime."""
+        _validate_runtime_id(runtime_id)
+        body: Dict[str, Any] = {}
+        if port:
+            body["port"] = port
+        if token:
+            body["token"] = token
+        return self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/bidi_endpoint", body)
+
+    def bidi_endpoint_stop(self, runtime_id: str, browser_id: str) -> Dict[str, Any]:
+        """Tear down the BiDi endpoint."""
+        _validate_runtime_id(runtime_id)
+        return self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/bidi_endpoint/stop", {})
+
+    def wait_control(
+        self, runtime_id: str, browser_id: str, mode: str, timeout_ms: int = 0
+    ) -> Dict[str, Any]:
+        """Block until the browser's control mode becomes ``mode``
+        (``shared``|``human``|``agent``) → ``{mode}``. The wait half of the
+        human-handoff loop: a captcha handoff or an operator taking control
+        pauses agent input; this call is how the driver learns the operator
+        finished. ``timeout_ms`` 0 uses the server default (120s, capped 1h);
+        a timeout returns the live mode rather than an error."""
+        _validate_runtime_id(runtime_id)
+        body: Dict[str, Any] = {"mode": mode}
+        if timeout_ms:
+            body["timeout_ms"] = timeout_ms
+        return self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/wait_control", body)
+
+    def captcha_solve(
+        self, runtime_id: str, browser_id: str, token: str, target_id: str = ""
+    ) -> Dict[str, Any]:
+        """Inject a solver-issued challenge token into the detected captcha
+        widget → ``{injected, callback_fired, provider}``. Obtain the token
+        from your solver service for the sitekey/provider carried on the
+        ``captcha`` event; tokens are short-lived secrets and never appear in
+        any response. Unknown providers are refused — use the human-handoff
+        loop (``wait_control``) instead."""
+        _validate_runtime_id(runtime_id)
+        body: Dict[str, Any] = {"token": token, "target_id": target_id}
+        return self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/captcha_solve", body)
+
+    def action_status(
+        self, runtime_id: str, browser_id: str, command_id: str, wait_ms: int = 0
+    ) -> Dict[str, Any]:
+        """Poll or block for an async command's outcome — the companion to
+        actions run with ``wait=False``. ``wait_ms`` 0 is a non-blocking poll;
+        otherwise the call long-polls to terminal state or the deadline.
+        Returns the same shape the action itself returns, with ``state``
+        running|done|error."""
+        _validate_runtime_id(runtime_id)
+        body: Dict[str, Any] = {"command_id": command_id}
+        if wait_ms:
+            body["wait_ms"] = wait_ms
+        return self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/action_status", body)
+
+    def fill_form(
+        self,
+        runtime_id: str,
+        browser_id: str,
+        fields: List[Dict[str, Any]],
+        target_id: str = "",
+        settle: bool = True,
+        settle_timeout_ms: int = 0,
+        target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        """Fill many fields in one call — every field resolved,
+        actionability-gated, and filled sharing a single settle. Each entry:
+        ``{target, text?, secret_value?, allowed_origins?, totp_seed?}`` where
+        ``target`` is the usual ref/selector/coords shape. Per-field outcomes
+        ride ``field_results`` in the response — one bad field does not block
+        the rest; a dialog interruption stops the batch honestly with partial
+        progress."""
+        _validate_runtime_id(runtime_id)
+        built = []
+        for f in fields:
+            entry: Dict[str, Any] = {}
+            if f.get("target") is not None:
+                entry["target"] = _target(f["target"])
+            for k in ("text", "secret_value", "allowed_origins", "totp_seed"):
+                if f.get(k) is not None:
+                    entry[k] = f[k]
+            built.append(entry)
+        body: Dict[str, Any] = {
+            "verb": "fill_form",
+            "target_id": target_id,
+            "fields": built,
+            "settle": settle,
+            "settle_timeout_ms": settle_timeout_ms,
+            "target_timeout_ms": target_timeout_ms,
+        }
+        if idempotency_key:
+            body["idempotency_key"] = idempotency_key
+        if wait is not None:
+            body["wait"] = wait
+        return self._action(runtime_id, browser_id, "fill_form", body)
 
     # -- approvals --------------------------------------------------------------
 
@@ -1458,10 +1654,17 @@ class AsyncRuntimeBrowserResource:
         url: str = "",
         captcha_policy: str = "",
         fingerprint: Optional[Dict[str, Any]] = None,
+        block_resources: Optional[List[str]] = None,
+        sign_agent_url: str = "",
+        sign_key_seed: str = "",
+        persona: str = "",
     ) -> Dict[str, Any]:
         _validate_runtime_id(runtime_id)
         return await self._j(
-            "POST", f"runtime/{runtime_id}/browser/open", _open_body(engine, headless, profile_dir, args, url, captcha_policy, fingerprint)
+            "POST", f"runtime/{runtime_id}/browser/open", _open_body(
+                engine, headless, profile_dir, args, url, captcha_policy, fingerprint,
+                block_resources, sign_agent_url, sign_key_seed, persona,
+            )
         )
 
     async def close(self, runtime_id: str, browser_id: str) -> Dict[str, Any]:
@@ -1600,6 +1803,8 @@ class AsyncRuntimeBrowserResource:
         settle_timeout_ms: int = 0,
         force: bool = False,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         _validate_runtime_id(runtime_id)
         return await self._action(
@@ -1615,6 +1820,8 @@ class AsyncRuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -1629,6 +1836,8 @@ class AsyncRuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         _validate_runtime_id(runtime_id)
         return await self._action(
@@ -1644,6 +1853,8 @@ class AsyncRuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -1657,6 +1868,8 @@ class AsyncRuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         _validate_runtime_id(runtime_id)
         return await self._action(
@@ -1672,6 +1885,8 @@ class AsyncRuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -1683,13 +1898,18 @@ class AsyncRuntimeBrowserResource:
         text: str = "",
         target_id: str = "",
         secret_ref: str = "",
+        totp_seed: str = "",
         settle: bool = True,
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         _validate_runtime_id(runtime_id)
         extra: Dict[str, Any] = {"secret_ref": secret_ref} if secret_ref else {"text": text}
+        if totp_seed:
+            extra["totp_seed"] = totp_seed
         return await self._action(
             runtime_id,
             browser_id,
@@ -1703,6 +1923,8 @@ class AsyncRuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -1718,6 +1940,8 @@ class AsyncRuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         _validate_runtime_id(runtime_id)
         return await self._action(
@@ -1733,6 +1957,8 @@ class AsyncRuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -1747,6 +1973,8 @@ class AsyncRuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         _validate_runtime_id(runtime_id)
         return await self._action(
@@ -1762,6 +1990,8 @@ class AsyncRuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -1775,6 +2005,8 @@ class AsyncRuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         _validate_runtime_id(runtime_id)
         return await self._action(
@@ -1790,6 +2022,8 @@ class AsyncRuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -1805,6 +2039,8 @@ class AsyncRuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         _validate_runtime_id(runtime_id)
         return await self._action(
@@ -1820,6 +2056,8 @@ class AsyncRuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -2022,6 +2260,8 @@ class AsyncRuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Pick a ``<select>`` option by value, label text, or index."""
         _validate_runtime_id(runtime_id)
@@ -2038,6 +2278,8 @@ class AsyncRuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -2051,6 +2293,8 @@ class AsyncRuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Check a checkbox/radio — a real click, only when state differs."""
         _validate_runtime_id(runtime_id)
@@ -2067,6 +2311,8 @@ class AsyncRuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -2080,6 +2326,8 @@ class AsyncRuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Uncheck a checkbox — no-op when already unchecked."""
         _validate_runtime_id(runtime_id)
@@ -2096,6 +2344,8 @@ class AsyncRuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -2109,6 +2359,8 @@ class AsyncRuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Move DOM focus onto an element."""
         _validate_runtime_id(runtime_id)
@@ -2125,6 +2377,8 @@ class AsyncRuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -2138,6 +2392,8 @@ class AsyncRuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Remove DOM focus from an element."""
         _validate_runtime_id(runtime_id)
@@ -2154,6 +2410,8 @@ class AsyncRuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -2167,6 +2425,8 @@ class AsyncRuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Scroll an element into the viewport (nearest block/inline)."""
         _validate_runtime_id(runtime_id)
@@ -2183,6 +2443,8 @@ class AsyncRuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -2197,6 +2459,8 @@ class AsyncRuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Drag ``target`` onto ``drop_target`` — stepped pointer move so
         intermediate ``dragover`` handlers fire."""
@@ -2214,6 +2478,8 @@ class AsyncRuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -2228,6 +2494,8 @@ class AsyncRuntimeBrowserResource:
         force: bool = False,
         settle_timeout_ms: int = 0,
         target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Set files on a ``<input type=file>`` element — ``paths`` are guest
         paths (ship files first via the files API ``write``)."""
@@ -2245,6 +2513,8 @@ class AsyncRuntimeBrowserResource:
                 force=force,
                 settle_timeout_ms=settle_timeout_ms,
                 target_timeout_ms=target_timeout_ms,
+                idempotency_key=idempotency_key,
+                wait=wait,
             ),
         )
 
@@ -2381,6 +2651,108 @@ class AsyncRuntimeBrowserResource:
         """Tear down the CDP bridge."""
         _validate_runtime_id(runtime_id)
         return await self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/cdp_endpoint/stop", {})
+
+    async def bidi_endpoint(self, runtime_id: str, browser_id: str, port: int = 0, token: str = "") -> Dict[str, Any]:
+        """Start a tokened WebDriver-BiDi WebSocket endpoint → ``{port, path, token}`` —
+        the attach point for BiDi-speaking drivers. Same endpoint mechanics as
+        ``cdp_endpoint``: token-gated, loopback on the runtime."""
+        _validate_runtime_id(runtime_id)
+        body: Dict[str, Any] = {}
+        if port:
+            body["port"] = port
+        if token:
+            body["token"] = token
+        return await self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/bidi_endpoint", body)
+
+    async def bidi_endpoint_stop(self, runtime_id: str, browser_id: str) -> Dict[str, Any]:
+        """Tear down the BiDi endpoint."""
+        _validate_runtime_id(runtime_id)
+        return await self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/bidi_endpoint/stop", {})
+
+    async def wait_control(
+        self, runtime_id: str, browser_id: str, mode: str, timeout_ms: int = 0
+    ) -> Dict[str, Any]:
+        """Block until the browser's control mode becomes ``mode``
+        (``shared``|``human``|``agent``) → ``{mode}``. The wait half of the
+        human-handoff loop: a captcha handoff or an operator taking control
+        pauses agent input; this call is how the driver learns the operator
+        finished. ``timeout_ms`` 0 uses the server default (120s, capped 1h);
+        a timeout returns the live mode rather than an error."""
+        _validate_runtime_id(runtime_id)
+        body: Dict[str, Any] = {"mode": mode}
+        if timeout_ms:
+            body["timeout_ms"] = timeout_ms
+        return await self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/wait_control", body)
+
+    async def captcha_solve(
+        self, runtime_id: str, browser_id: str, token: str, target_id: str = ""
+    ) -> Dict[str, Any]:
+        """Inject a solver-issued challenge token into the detected captcha
+        widget → ``{injected, callback_fired, provider}``. Obtain the token
+        from your solver service for the sitekey/provider carried on the
+        ``captcha`` event; tokens are short-lived secrets and never appear in
+        any response. Unknown providers are refused — use the human-handoff
+        loop (``wait_control``) instead."""
+        _validate_runtime_id(runtime_id)
+        body: Dict[str, Any] = {"token": token, "target_id": target_id}
+        return await self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/captcha_solve", body)
+
+    async def action_status(
+        self, runtime_id: str, browser_id: str, command_id: str, wait_ms: int = 0
+    ) -> Dict[str, Any]:
+        """Poll or block for an async command's outcome — the companion to
+        actions run with ``wait=False``. ``wait_ms`` 0 is a non-blocking poll;
+        otherwise the call long-polls to terminal state or the deadline.
+        Returns the same shape the action itself returns, with ``state``
+        running|done|error."""
+        _validate_runtime_id(runtime_id)
+        body: Dict[str, Any] = {"command_id": command_id}
+        if wait_ms:
+            body["wait_ms"] = wait_ms
+        return await self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/action_status", body)
+
+    async def fill_form(
+        self,
+        runtime_id: str,
+        browser_id: str,
+        fields: List[Dict[str, Any]],
+        target_id: str = "",
+        settle: bool = True,
+        settle_timeout_ms: int = 0,
+        target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        """Fill many fields in one call — every field resolved,
+        actionability-gated, and filled sharing a single settle. Each entry:
+        ``{target, text?, secret_value?, allowed_origins?, totp_seed?}`` where
+        ``target`` is the usual ref/selector/coords shape. Per-field outcomes
+        ride ``field_results`` in the response — one bad field does not block
+        the rest; a dialog interruption stops the batch honestly with partial
+        progress."""
+        _validate_runtime_id(runtime_id)
+        built = []
+        for f in fields:
+            entry: Dict[str, Any] = {}
+            if f.get("target") is not None:
+                entry["target"] = _target(f["target"])
+            for k in ("text", "secret_value", "allowed_origins", "totp_seed"):
+                if f.get(k) is not None:
+                    entry[k] = f[k]
+            built.append(entry)
+        body: Dict[str, Any] = {
+            "verb": "fill_form",
+            "target_id": target_id,
+            "fields": built,
+            "settle": settle,
+            "settle_timeout_ms": settle_timeout_ms,
+            "target_timeout_ms": target_timeout_ms,
+        }
+        if idempotency_key:
+            body["idempotency_key"] = idempotency_key
+        if wait is not None:
+            body["wait"] = wait
+        return await self._action(runtime_id, browser_id, "fill_form", body)
 
     # -- approvals --------------------------------------------------------------
 
