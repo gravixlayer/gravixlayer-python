@@ -116,6 +116,7 @@ def _open_body(
     sign_agent_url: str = "",
     sign_key_seed: str = "",
     persona: str = "",
+    captcha_solver: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     body: Dict[str, Any] = {"engine": engine, "headless": headless}
     if profile_dir:
@@ -126,6 +127,8 @@ def _open_body(
         body["url"] = url
     if captcha_policy:
         body["captcha_policy"] = captcha_policy
+    if captcha_solver is not None:
+        body["captcha_solver"] = captcha_solver
     if fingerprint:
         body["fingerprint"] = fingerprint
     if block_resources:
@@ -250,6 +253,7 @@ class RuntimeBrowserResource:
         sign_agent_url: str = "",
         sign_key_seed: str = "",
         persona: str = "",
+        captcha_solver: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Open a browser. Headed by default — the window is on the runtime's
         display, so ``view()`` and pixel actions work on it.
@@ -262,7 +266,7 @@ class RuntimeBrowserResource:
         return self._j(
             "POST", f"runtime/{runtime_id}/browser/open", _open_body(
                 engine, headless, profile_dir, args, url, captcha_policy, fingerprint,
-                block_resources, sign_agent_url, sign_key_seed, persona,
+                block_resources, sign_agent_url, sign_key_seed, persona, captcha_solver,
             )
         )
 
@@ -1359,12 +1363,60 @@ class RuntimeBrowserResource:
         actions run with ``wait=False``. ``wait_ms`` 0 is a non-blocking poll;
         otherwise the call long-polls to terminal state or the deadline.
         Returns the same shape the action itself returns, with ``state``
-        running|done|error."""
+        running|done|error|canceled."""
         _validate_runtime_id(runtime_id)
         body: Dict[str, Any] = {"command_id": command_id}
         if wait_ms:
             body["wait_ms"] = wait_ms
         return self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/action_status", body)
+
+    def action_cancel(
+        self, runtime_id: str, browser_id: str, command_id: str, grace_ms: int = 0
+    ) -> Dict[str, Any]:
+        """Cooperatively cancel a running command — cancellation is observed
+        at input-safe checkpoints, partial progress reports honestly, and the
+        terminal record reads ``state`` canceled. Canceling a finished command
+        replays its terminal outcome; unknown handles error."""
+        _validate_runtime_id(runtime_id)
+        body: Dict[str, Any] = {"command_id": command_id}
+        if grace_ms:
+            body["grace_ms"] = grace_ms
+        return self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/action_cancel", body)
+
+    def fetch(
+        self,
+        runtime_id: str,
+        browser_id: str,
+        url: str,
+        target_id: str = "",
+        timeout_ms: int = 0,
+        max_bytes: int = 0,
+        disable_cache: bool = False,
+    ) -> Dict[str, Any]:
+        """HTTP GET through the browser's own network stack — the browser's
+        TLS fingerprint, the context's cookie jar, and the proxy chain apply
+        exactly as they do to navigation. Returns ``{success, status,
+        headers, body_base64, truncated, error, bytes_total}``."""
+        _validate_runtime_id(runtime_id)
+        body: Dict[str, Any] = {"method": "GET", "url": url, "target_id": target_id}
+        if timeout_ms:
+            body["timeout_ms"] = timeout_ms
+        if max_bytes:
+            body["max_bytes"] = max_bytes
+        if disable_cache:
+            body["disable_cache"] = True
+        return self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/fetch", body)
+
+    def pause_rules(
+        self, runtime_id: str, browser_id: str, rules: List[Dict[str, str]]
+    ) -> Dict[str, Any]:
+        """Set declarative human-handoff triggers — ``kind`` is captcha,
+        dialog, url, or selector; ``pattern`` carries the url substring or
+        css selector for those kinds. The first match flips control to human
+        and disarms (one-shot). Replace semantics; an empty list clears."""
+        _validate_runtime_id(runtime_id)
+        body: Dict[str, Any] = {"rules": rules}
+        return self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/pause_rules", body)
 
     def fill_form(
         self,
@@ -1658,12 +1710,13 @@ class AsyncRuntimeBrowserResource:
         sign_agent_url: str = "",
         sign_key_seed: str = "",
         persona: str = "",
+        captcha_solver: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         _validate_runtime_id(runtime_id)
         return await self._j(
             "POST", f"runtime/{runtime_id}/browser/open", _open_body(
                 engine, headless, profile_dir, args, url, captcha_policy, fingerprint,
-                block_resources, sign_agent_url, sign_key_seed, persona,
+                block_resources, sign_agent_url, sign_key_seed, persona, captcha_solver,
             )
         )
 
@@ -2704,12 +2757,54 @@ class AsyncRuntimeBrowserResource:
         actions run with ``wait=False``. ``wait_ms`` 0 is a non-blocking poll;
         otherwise the call long-polls to terminal state or the deadline.
         Returns the same shape the action itself returns, with ``state``
-        running|done|error."""
+        running|done|error|canceled."""
         _validate_runtime_id(runtime_id)
         body: Dict[str, Any] = {"command_id": command_id}
         if wait_ms:
             body["wait_ms"] = wait_ms
         return await self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/action_status", body)
+
+    async def action_cancel(
+        self, runtime_id: str, browser_id: str, command_id: str, grace_ms: int = 0
+    ) -> Dict[str, Any]:
+        """Cooperatively cancel a running command — the terminal record
+        reads ``state`` canceled; terminal-cancel replays its outcome."""
+        _validate_runtime_id(runtime_id)
+        body: Dict[str, Any] = {"command_id": command_id}
+        if grace_ms:
+            body["grace_ms"] = grace_ms
+        return await self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/action_cancel", body)
+
+    async def fetch(
+        self,
+        runtime_id: str,
+        browser_id: str,
+        url: str,
+        target_id: str = "",
+        timeout_ms: int = 0,
+        max_bytes: int = 0,
+        disable_cache: bool = False,
+    ) -> Dict[str, Any]:
+        """HTTP GET through the browser's own network stack — TLS
+        fingerprint, cookie jar, and proxy chain exactly as navigation."""
+        _validate_runtime_id(runtime_id)
+        body: Dict[str, Any] = {"method": "GET", "url": url, "target_id": target_id}
+        if timeout_ms:
+            body["timeout_ms"] = timeout_ms
+        if max_bytes:
+            body["max_bytes"] = max_bytes
+        if disable_cache:
+            body["disable_cache"] = True
+        return await self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/fetch", body)
+
+    async def pause_rules(
+        self, runtime_id: str, browser_id: str, rules: List[Dict[str, str]]
+    ) -> Dict[str, Any]:
+        """Set declarative human-handoff triggers; the first match flips
+        control to human and disarms. Replace semantics; empty clears."""
+        _validate_runtime_id(runtime_id)
+        body: Dict[str, Any] = {"rules": rules}
+        return await self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/pause_rules", body)
 
     async def fill_form(
         self,

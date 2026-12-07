@@ -342,3 +342,67 @@ class Providers:
         data = response.json()
         providers = [_parse_provider(p) for p in (data.get("providers") or [])]
         return SecretProviderList(providers=providers, total=len(providers))
+
+
+class Collections:
+    """Credential-collection sessions at ``client.identity.collections``.
+
+    The human-onboarding half of the vault: mint a one-time link for a
+    person to type credentials into the hosted form; the values land in a
+    provider without ever crossing the agent's context.
+
+    Example:
+        >>> link = client.identity.collections.create(
+        ...     name="acme-portal",
+        ...     keys=["username", "password", "totp_seed"],
+        ...     allowed_origins=["https://portal.acme.com"],
+        ... )
+        >>> print(link.token)  # hand to the human — shown once
+    """
+
+    def __init__(self, client):
+        self.client = client
+
+    def _make_identity_request(self, method, endpoint, data=None, **kwargs):
+        return self.client._make_request(
+            method, endpoint, data, _service="v1/identity", **kwargs
+        )
+
+    def create(
+        self,
+        name: str,
+        keys: List[str],
+        allowed_origins: Optional[List[str]] = None,
+        runtime_id: Optional[str] = None,
+        ttl_ms: Optional[int] = None,
+        project_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Mint a one-time collection link. The response carries ``token``
+        exactly once — the raw bearer is never stored server-side."""
+        body: Dict[str, Any] = {"name": name, "keys": keys}
+        if allowed_origins is not None:
+            body["allowed_origins"] = allowed_origins
+        if runtime_id is not None:
+            body["runtime_id"] = runtime_id
+        if ttl_ms is not None:
+            body["ttl_ms"] = ttl_ms
+        if project_id is not None:
+            body["project_id"] = project_id
+        response = self._make_identity_request("POST", "collections", body)
+        return response.json()
+
+    def list(self) -> Dict[str, Any]:
+        """List collection sessions — metadata only, never tokens."""
+        response = self._make_identity_request("GET", "collections")
+        return response.json()
+
+    def get(self, collection_id: str) -> Dict[str, Any]:
+        """Get one collection session's status."""
+        response = self._make_identity_request("GET", f"collections/{collection_id}")
+        return response.json()
+
+    def revoke(self, collection_id: str) -> SuccessResponse:
+        """Revoke a pending collection link."""
+        response = self._make_identity_request("DELETE", f"collections/{collection_id}")
+        data = response.json()
+        return SuccessResponse(success=bool(data.get("success", True)))

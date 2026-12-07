@@ -278,3 +278,54 @@ class AsyncProviders:
         data = response.json()
         providers = [_parse_provider(p) for p in (data.get("providers") or [])]
         return SecretProviderList(providers=providers, total=len(providers))
+
+
+class AsyncCollections:
+    """Async credential-collection sessions at ``client.identity.collections``."""
+
+    def __init__(self, client):
+        self.client = client
+
+    async def _make_identity_request(self, method, endpoint, data=None, **kwargs):
+        return await self.client._make_request(
+            method, endpoint, data, _service="v1/identity", **kwargs
+        )
+
+    async def create(
+        self,
+        name: str,
+        keys: List[str],
+        allowed_origins: Optional[List[str]] = None,
+        runtime_id: Optional[str] = None,
+        ttl_ms: Optional[int] = None,
+        project_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Mint a one-time collection link. The response carries ``token``
+        exactly once — the raw bearer is never stored server-side."""
+        body: Dict[str, Any] = {"name": name, "keys": keys}
+        if allowed_origins is not None:
+            body["allowed_origins"] = allowed_origins
+        if runtime_id is not None:
+            body["runtime_id"] = runtime_id
+        if ttl_ms is not None:
+            body["ttl_ms"] = ttl_ms
+        if project_id is not None:
+            body["project_id"] = project_id
+        response = await self._make_identity_request("POST", "collections", body)
+        return response.json()
+
+    async def list(self) -> Dict[str, Any]:
+        """List collection sessions — metadata only, never tokens."""
+        response = await self._make_identity_request("GET", "collections")
+        return response.json()
+
+    async def get(self, collection_id: str) -> Dict[str, Any]:
+        """Get one collection session's status."""
+        response = await self._make_identity_request("GET", f"collections/{collection_id}")
+        return response.json()
+
+    async def revoke(self, collection_id: str) -> bool:
+        """Revoke a pending collection link."""
+        response = await self._make_identity_request("DELETE", f"collections/{collection_id}")
+        data = response.json()
+        return bool(data.get("success", True))
