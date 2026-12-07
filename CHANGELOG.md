@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+- Browser surface completeness: `BrowserFingerprint`, `TargetSpec`, and `CaptchaSolver` TypedDicts are exported from the package root, and both `open()` signatures are typed against them — the full hardware-coherence block (`screen_width`/`screen_height`/`device_pixel_ratio`/`hardware_concurrency`/`device_memory_gb`/`webgl_vendor`/`webgl_renderer`/`color_depth`) and the complete locator vocabulary (`label`/`placeholder`/`alt`/`title`/`testid`/`nth`/`exact`/`pierce`/`inner`) are now documented, IDE-completable shapes rather than pass-through folklore. Zero runtime behavior change: TypedDicts are dicts at runtime and every existing caller passes unchanged.
+- `download()` gains `want_checksum` (sync + async) — the server's SHA-256 for integrity verification, composable with `meta_only` on one query string.
+
 ### Fixed
 - Async domains surface parity: `AsyncDomains` now shares the sync resource's validation (`from .domains import` — the established `async_storage` pattern) instead of carrying a duplicated copy. The duplication had drifted in three ways: port-range validation was missing entirely on the async surface, the withdrawal docstring still claimed the API refuses deletion with live routes (no version of the API has ever enforced that), and the detach docstring was garbled. Client-side empty-identifier validation added on read/delete/action methods in both surfaces, matching the TypeScript, Go, and CLI clients.
 

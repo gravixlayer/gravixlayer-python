@@ -7,6 +7,7 @@ environments and template management for AI workloads.
 
 __version__ = "0.1.128"
 
+from .resources.runtime_browser import BrowserFingerprint, CaptchaSolver, TargetSpec
 from .resources.runtime_command import AsyncCommandHandle, CommandHandle
 from .client import GravixLayer
 from .types.async_client import AsyncGravixLayer
@@ -222,6 +223,9 @@ __all__ = [
     "RuntimeFileBound",
     "RuntimePtyBound",
     "RuntimeBrowserBound",
+    "BrowserFingerprint",
+    "CaptchaSolver",
+    "TargetSpec",
     "RuntimeDesktopBound",
     "RuntimeList",
     "RuntimeLiveMetrics",

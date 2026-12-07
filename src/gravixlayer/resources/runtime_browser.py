@@ -12,6 +12,11 @@ from __future__ import annotations
 
 import json
 from typing import TYPE_CHECKING, Any, AsyncIterator, Dict, Iterator, List, Optional, Tuple
+
+try:
+    from typing import NotRequired, TypedDict
+except ImportError:  # Python < 3.11
+    from typing_extensions import NotRequired, TypedDict
 from urllib.parse import quote
 
 from ..types.runtime import _validate_runtime_id
@@ -101,6 +106,69 @@ def _target(target: Any) -> Optional[Dict[str, Any]]:
     return dict(target)
 
 
+class BrowserFingerprint(TypedDict, total=False):
+    """Coherent device persona claims for a browser's default context. Every
+    field is optional; generated personas (``persona`` seed) draw the hardware
+    block as one correlated tuple, and explicit claims override per field.
+
+    Wire documentation for the hardware block: ``screen_width`` /
+    ``screen_height`` are CSS pixels, ``device_pixel_ratio`` the DPR,
+    ``hardware_concurrency`` navigator.hardwareConcurrency,
+    ``device_memory_gb`` navigator.deviceMemory (power of two),
+    ``webgl_vendor`` / ``webgl_renderer`` the UNMASKED_*_WEBGL pair (use the
+    ANGLE forms real Chrome reports), ``color_depth`` screen.colorDepth."""
+
+    user_agent: str
+    platform: str
+    ua_full_version: str
+    locale: str
+    timezone_id: str
+    geolocation_lat: float
+    geolocation_lon: float
+    geolocation_accuracy: float
+    mobile: bool
+    screen_width: int
+    screen_height: int
+    device_pixel_ratio: float
+    hardware_concurrency: int
+    device_memory_gb: int
+    webgl_vendor: str
+    webgl_renderer: str
+    color_depth: int
+
+
+class TargetSpec(TypedDict, total=False):
+    """Full element-target selector. Most callers pass a ref string or an
+    ``(x, y)`` pair instead — this is the complete vocabulary for everything
+    else.
+
+    ``by`` values: ``ref`` (snapshot reference), ``css``, ``xpath``, ``text``,
+    ``role``, ``label`` (associated label text), ``placeholder``, ``alt``,
+    ``title``, ``testid`` (data-testid), ``coords``, ``frame`` (iframe descent).
+    ``attrs`` carries the role/name for role selectors and x/y for coords.
+    ``exact`` demands a full-string match; ``nth`` selects among multiple
+    matches; ``pierce`` crosses shadow roots; ``inner`` chains a target inside
+    the matched frame/host."""
+
+    by: str
+    value: str
+    attrs: Dict[str, str]
+    exact: bool
+    nth: int
+    pierce: bool
+    inner: "TargetSpec"
+
+
+class CaptchaSolver(TypedDict, total=False):
+    """Autonomous captcha-solving configuration. The key is a vault secret
+    reference — never the key material itself. Either a vendor preset or an
+    explicit endpoint."""
+
+    key_secret_ref: str
+    vendor: str
+    endpoint: str
+
+
 _COMMAND_VERBS = frozenset({"back", "forward", "reload", "activate"})
 
 
@@ -111,12 +179,12 @@ def _open_body(
     args: Optional[List[str]],
     url: str,
     captcha_policy: str = "",
-    fingerprint: Optional[Dict[str, Any]] = None,
+    fingerprint: Optional[BrowserFingerprint] = None,
     block_resources: Optional[List[str]] = None,
     sign_agent_url: str = "",
     sign_key_seed: str = "",
     persona: str = "",
-    captcha_solver: Optional[Dict[str, Any]] = None,
+    captcha_solver: Optional[CaptchaSolver] = None,
 ) -> Dict[str, Any]:
     body: Dict[str, Any] = {"engine": engine, "headless": headless}
     if profile_dir:
@@ -248,12 +316,12 @@ class RuntimeBrowserResource:
         args: Optional[List[str]] = None,
         url: str = "",
         captcha_policy: str = "",
-        fingerprint: Optional[Dict[str, Any]] = None,
+        fingerprint: Optional[BrowserFingerprint] = None,
         block_resources: Optional[List[str]] = None,
         sign_agent_url: str = "",
         sign_key_seed: str = "",
         persona: str = "",
-        captcha_solver: Optional[Dict[str, Any]] = None,
+        captcha_solver: Optional[CaptchaSolver] = None,
     ) -> Dict[str, Any]:
         """Open a browser. Headed by default — the window is on the runtime's
         display, so ``view()`` and pixel actions work on it.
@@ -727,12 +795,18 @@ class RuntimeBrowserResource:
             body["timeout_ms"] = timeout_ms or 30_000
         return self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/downloads", body)
 
-    def download(self, runtime_id: str, browser_id: str, download_id: str, meta_only: bool = False) -> Dict[str, Any]:
-        """Entry + file bytes (base64). ``meta_only`` returns the entry only."""
+    def download(self, runtime_id: str, browser_id: str, download_id: str, meta_only: bool = False, want_checksum: bool = False) -> Dict[str, Any]:
+        """Entry + file bytes (base64). ``meta_only`` returns the entry only;
+        ``want_checksum`` includes the file's SHA-256 for integrity verification."""
         _validate_runtime_id(runtime_id)
         ep = f"runtime/{runtime_id}/browser/{_q(browser_id)}/downloads/{_q(download_id)}"
+        qs = []
         if meta_only:
-            ep += "?meta_only=true"
+            qs.append("meta_only=true")
+        if want_checksum:
+            qs.append("want_checksum=true")
+        if qs:
+            ep += "?" + "&".join(qs)
         return self._j("GET", ep)
 
     def pdf(
@@ -839,7 +913,7 @@ class RuntimeBrowserResource:
         storage_state: Optional[Dict[str, Any]] = None,
         proxy_username: str = "",
         proxy_password_secret_ref: str = "",
-        fingerprint: Optional[Dict[str, Any]] = None,
+        fingerprint: Optional[BrowserFingerprint] = None,
     ) -> Dict[str, Any]:
         """Open an isolated browser context (separate cookie/storage jars)
         → ``{context_id}``. ``proxy`` is a proxy server URL;
@@ -1705,12 +1779,12 @@ class AsyncRuntimeBrowserResource:
         args: Optional[List[str]] = None,
         url: str = "",
         captcha_policy: str = "",
-        fingerprint: Optional[Dict[str, Any]] = None,
+        fingerprint: Optional[BrowserFingerprint] = None,
         block_resources: Optional[List[str]] = None,
         sign_agent_url: str = "",
         sign_key_seed: str = "",
         persona: str = "",
-        captcha_solver: Optional[Dict[str, Any]] = None,
+        captcha_solver: Optional[CaptchaSolver] = None,
     ) -> Dict[str, Any]:
         _validate_runtime_id(runtime_id)
         return await self._j(
@@ -2150,12 +2224,17 @@ class AsyncRuntimeBrowserResource:
         return await self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/downloads", body)
 
     async def download(
-        self, runtime_id: str, browser_id: str, download_id: str, meta_only: bool = False
+        self, runtime_id: str, browser_id: str, download_id: str, meta_only: bool = False, want_checksum: bool = False
     ) -> Dict[str, Any]:
         _validate_runtime_id(runtime_id)
         ep = f"runtime/{runtime_id}/browser/{_q(browser_id)}/downloads/{_q(download_id)}"
+        qs = []
         if meta_only:
-            ep += "?meta_only=true"
+            qs.append("meta_only=true")
+        if want_checksum:
+            qs.append("want_checksum=true")
+        if qs:
+            ep += "?" + "&".join(qs)
         return await self._j("GET", ep)
 
     async def pdf(
@@ -2254,7 +2333,7 @@ class AsyncRuntimeBrowserResource:
         storage_state: Optional[Dict[str, Any]] = None,
         proxy_username: str = "",
         proxy_password_secret_ref: str = "",
-        fingerprint: Optional[Dict[str, Any]] = None,
+        fingerprint: Optional[BrowserFingerprint] = None,
     ) -> Dict[str, Any]:
         """Open an isolated browser context (separate cookie/storage jars)
         → ``{context_id}``. ``proxy`` is a proxy server URL. Upstream proxy
