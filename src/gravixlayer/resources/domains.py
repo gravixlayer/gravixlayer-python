@@ -109,8 +109,12 @@ class Domains:
         return VerifyResult.from_api(response.json())
 
     def delete(self, verification_id: str) -> None:
-        """Withdraw a verification. Live routes on the domain must be
-        detached first — the API refuses withdrawal otherwise."""
+        """Withdraw a verification.
+
+        Existing routes keep serving — ownership, once proven and attached,
+        is not hostage to the challenge row — but no new attaches are
+        admitted until ownership is proven again.
+        """
         self._make_domains_request("DELETE", f"/{verification_id}")
 
     # -- Routes --------------------------------------------------------------
