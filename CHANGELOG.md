@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- `VerifyResult.check_error` surfaces the verification-inconclusive signal: when verification does not complete, `check_error` true means the authoritative check itself could not run (retry — `records_seen` is empty because nothing was read), while false means the check completed and the token is genuinely absent (the DNS needs fixing). Previously the field was on the wire but dropped during parsing, making the two cases indistinguishable to callers.
 - Browser extraction/enterprise surface (sync and async, `client.runtime.browser`): `wait_control` blocks until the control mode completes a human handoff; `captcha_solve` injects a solver-issued challenge token into the detected widget; `action_status` polls or long-polls an async command handle; `bidi_endpoint` / `bidi_endpoint_stop` manage the WebDriver-BiDi attach endpoint; `fill_form` fills many fields in one call with per-field outcomes. Actions accept exactly-once/async execution controls — every verb takes `idempotency_key` (browser-scoped dedupe with parameter-mismatch refusal) and `wait=False` (async acceptance, outcome collected through `action_status`); both are presence-tracked so default calls are wire-identical to before. `fill` accepts `totp_seed` for point-of-use RFC 6238 codes. `open` accepts `block_resources` bandwidth policy, `persona` seeded coherent fingerprints, and `sign_agent_url` / `sign_key_seed` request-signing identity.
 
 ## [0.1.125] - 2026-12-06

@@ -100,6 +100,39 @@ class TestSyncVerification:
         assert result.completed is False
         assert result.records_seen == ["wrong-token", "another-value"]
 
+    def test_verify_incomplete_carries_check_error_false_on_clean_miss(self, client, mock_api):
+        body = make_domain_verification_response(state="pending")
+        body["completed"] = False
+        body["records_seen"] = []
+        body["check_error"] = False
+        mock_api.post(f"{DOMAINS_BASE}/{VALID_UUID}/verify").mock(
+            return_value=httpx.Response(200, json=body)
+        )
+        result = client.domains.verify(VALID_UUID)
+        assert result.completed is False
+        assert result.check_error is False
+
+    def test_verify_incomplete_check_error_true_means_retry(self, client, mock_api):
+        body = make_domain_verification_response(state="pending")
+        body["completed"] = False
+        body["records_seen"] = []
+        body["check_error"] = True
+        mock_api.post(f"{DOMAINS_BASE}/{VALID_UUID}/verify").mock(
+            return_value=httpx.Response(200, json=body)
+        )
+        result = client.domains.verify(VALID_UUID)
+        assert result.check_error is True
+
+    def test_verify_completed_has_no_check_error(self, client, mock_api):
+        body = make_domain_verification_response(state="verified")
+        body["completed"] = True
+        mock_api.post(f"{DOMAINS_BASE}/{VALID_UUID}/verify").mock(
+            return_value=httpx.Response(200, json=body)
+        )
+        result = client.domains.verify(VALID_UUID)
+        assert result.completed is True
+        assert result.check_error is None
+
     def test_delete(self, client, mock_api):
         mock_api.delete(f"{DOMAINS_BASE}/{VALID_UUID}").mock(return_value=httpx.Response(200, json={}))
         client.domains.delete(VALID_UUID)

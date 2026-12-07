@@ -64,11 +64,19 @@ class DomainVerification:
 class VerifyResult:
     """Outcome of a verification attempt: completion plus the exact TXT
     records seen when verification did not complete, so tenants can debug
-    their DNS without contacting support."""
+    their DNS without contacting support.
+
+    ``check_error`` is present only in the incomplete branch: true when the
+    authoritative check itself could not run (network failure, timeout,
+    SERVFAIL) — retry, do not change DNS, since ``records_seen`` is empty
+    because nothing was read; false when the check completed and the token
+    is genuinely absent — the DNS needs fixing.
+    """
 
     completed: bool
     domain: DomainVerification
     records_seen: List[str]
+    check_error: Optional[bool] = None
 
     @classmethod
     def from_api(cls, data: Dict[str, Any]) -> "VerifyResult":
@@ -76,6 +84,7 @@ class VerifyResult:
             completed=bool(data.get("completed", False)),
             domain=DomainVerification.from_api(data),
             records_seen=list(data.get("records_seen") or []),
+            check_error=data.get("check_error"),
         )
 
 
