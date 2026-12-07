@@ -192,6 +192,14 @@ class TestSyncRoutes:
         with pytest.raises(ValueError, match="runtime_id is required"):
             client.domains.attach("app.example.com", port=8080)
 
+    def test_attach_rejects_port_out_of_range(self, client):
+        # Validation is client-side in every SDK: a bad port never reaches the wire.
+        for bad in (0, 65536, -1):
+            with pytest.raises(ValueError, match="between 1 and 65535"):
+                client.domains.attach("app.example.com", runtime_id=VALID_UUID, port=bad)
+            with pytest.raises(ValueError, match="between 1 and 65535"):
+                client.domains.repoint(VALID_UUID, runtime_id=VALID_UUID, port=bad)
+
     def test_attach_rejects_empty_hostname(self, client):
         with pytest.raises(ValueError, match="hostname is required"):
             client.domains.attach("", runtime_id=VALID_UUID, port=8080)

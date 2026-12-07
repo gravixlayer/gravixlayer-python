@@ -40,6 +40,8 @@ def _exactly_one_target(runtime_id: Optional[str], port: Optional[int], agent_id
         raise ValueError("port is required with runtime_id")
     if port is not None and runtime_id is None:
         raise ValueError("runtime_id is required with port")
+    if port is not None and not 1 <= port <= 65535:
+        raise ValueError(f"port must be an integer between 1 and 65535. Received {port}.")
 
 
 class Domains:
