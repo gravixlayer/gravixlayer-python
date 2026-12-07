@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- Async domains surface parity: `AsyncDomains` now shares the sync resource's validation (`from .domains import` — the established `async_storage` pattern) instead of carrying a duplicated copy. The duplication had drifted in three ways: port-range validation was missing entirely on the async surface, the withdrawal docstring still claimed the API refuses deletion with live routes (no version of the API has ever enforced that), and the detach docstring was garbled. Client-side empty-identifier validation added on read/delete/action methods in both surfaces, matching the TypeScript, Go, and CLI clients.
+
 ### Added
 - Corrected the `domains.delete` docstring: withdrawal is unconditional and existing routes keep serving — the previous text claimed the API refuses withdrawal while live routes exist, which no version of the API has ever enforced. Ownership, once proven and attached, is not hostage to the challenge row; withdrawal only stops new attaches.
 - Client-side port-range validation on domain attach/repoint: `port` outside 1–65535 now raises `ValueError` before any HTTP call, matching the TypeScript and Go SDKs. Previously the invalid port reached the wire and the server rejected it.

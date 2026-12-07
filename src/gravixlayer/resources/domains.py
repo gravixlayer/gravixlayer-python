@@ -44,6 +44,13 @@ def _exactly_one_target(runtime_id: Optional[str], port: Optional[int], agent_id
         raise ValueError(f"port must be an integer between 1 and 65535. Received {port}.")
 
 
+def _validate_id(value: str, kind: str) -> None:
+    """Refuse empty or blank identifiers client-side — matching the TS, Go,
+    and CLI surfaces, so a malformed call never reaches the wire."""
+    if not value or not value.strip():
+        raise ValueError(f"{kind} is required")
+
+
 class Domains:
     """Custom domains resource at ``client.domains``.
 
@@ -95,6 +102,7 @@ class Domains:
 
     def get(self, verification_id: str) -> DomainVerification:
         """Verification detail including the DNS instructions."""
+        _validate_id(verification_id, "verification_id")
         response = self._make_domains_request("GET", f"/{verification_id}")
         return DomainVerification.from_api(response.json())
 
@@ -105,6 +113,7 @@ class Domains:
         exact TXT records found at the challenge name so the tenant can
         debug propagation without support involvement.
         """
+        _validate_id(verification_id, "verification_id")
         response = self._make_domains_request("POST", f"/{verification_id}/verify")
         return VerifyResult.from_api(response.json())
 
@@ -115,6 +124,7 @@ class Domains:
         is not hostage to the challenge row — but no new attaches are
         admitted until ownership is proven again.
         """
+        _validate_id(verification_id, "verification_id")
         self._make_domains_request("DELETE", f"/{verification_id}")
 
     # -- Routes --------------------------------------------------------------
@@ -166,6 +176,7 @@ class Domains:
 
     def get_route(self, route_id: str) -> DomainRoute:
         """Route detail including DNS instructions and any last error."""
+        _validate_id(route_id, "route_id")
         response = self._make_domains_request("GET", f"/routes/{route_id}")
         return DomainRoute.from_api(response.json())
 
@@ -180,6 +191,7 @@ class Domains:
     ) -> DomainRoute:
         """Re-point a route at a new target — the way an ``unbound`` route
         (its runtime ended) is revived without touching DNS."""
+        _validate_id(route_id, "route_id")
         _exactly_one_target(runtime_id, port, agent_id)
         body: Dict[str, Any] = {}
         if runtime_id is not None:
@@ -193,13 +205,15 @@ class Domains:
         return DomainRoute.from_api(response.json())
 
     def detach(self, route_id: str) -> None:
-        """Detach a route: the hostname stops serving and its certificate
-        and its certificate state is cleaned up. Idempotent."""
+        """Detach a route: the hostname stops serving and the route is torn
+        down. Idempotent."""
+        _validate_id(route_id, "route_id")
         self._make_domains_request("DELETE", f"/routes/{route_id}")
 
     def refresh(self, route_id: str) -> DomainRoute:
         """Confirm DNS is configured and nudge certificate validation —
         the call that takes a route from ``pending_dns`` toward ``active``
         once the CNAME is live."""
+        _validate_id(route_id, "route_id")
         response = self._make_domains_request("POST", f"/routes/{route_id}/refresh")
         return DomainRoute.from_api(response.json())

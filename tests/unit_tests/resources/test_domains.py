@@ -336,3 +336,53 @@ class TestAsyncDomains:
             with pytest.raises(ValueError, match="exactly one target"):
                 await client.domains.attach("app.example.com")
         assert not mock_api.calls, "validation must fire before any HTTP call"
+
+    @pytest.mark.asyncio
+    async def test_async_port_range_is_validated_before_the_wire(self, mock_api):
+        # The async surface shares the sync validator — the duplication that
+        # once let this check exist only in sync is gone.
+        async with AsyncGravixLayer(api_key=TEST_API_KEY, base_url=TEST_BASE_URL) as client:
+            for bad in (0, 65536, -1):
+                with pytest.raises(ValueError, match="between 1 and 65535"):
+                    await client.domains.attach("app.example.com", runtime_id=VALID_UUID, port=bad)
+                with pytest.raises(ValueError, match="between 1 and 65535"):
+                    await client.domains.repoint(VALID_UUID, runtime_id=VALID_UUID, port=bad)
+        assert not mock_api.calls
+
+    @pytest.mark.asyncio
+    async def test_async_rejects_empty_ids_before_the_wire(self, mock_api):
+        async with AsyncGravixLayer(api_key=TEST_API_KEY, base_url=TEST_BASE_URL) as client:
+            with pytest.raises(ValueError, match="verification_id is required"):
+                await client.domains.get("")
+            with pytest.raises(ValueError, match="verification_id is required"):
+                await client.domains.verify("  ")
+            with pytest.raises(ValueError, match="verification_id is required"):
+                await client.domains.delete("")
+            with pytest.raises(ValueError, match="route_id is required"):
+                await client.domains.get_route("")
+            with pytest.raises(ValueError, match="route_id is required"):
+                await client.domains.detach("")
+            with pytest.raises(ValueError, match="route_id is required"):
+                await client.domains.refresh("  ")
+            with pytest.raises(ValueError, match="route_id is required"):
+                await client.domains.repoint("", agent_id="a")
+        assert not mock_api.calls
+
+
+class TestSyncIdValidation:
+    def test_rejects_empty_ids_before_the_wire(self, client, mock_api):
+        with pytest.raises(ValueError, match="verification_id is required"):
+            client.domains.get("")
+        with pytest.raises(ValueError, match="verification_id is required"):
+            client.domains.verify("  ")
+        with pytest.raises(ValueError, match="verification_id is required"):
+            client.domains.delete("")
+        with pytest.raises(ValueError, match="route_id is required"):
+            client.domains.get_route("")
+        with pytest.raises(ValueError, match="route_id is required"):
+            client.domains.detach("")
+        with pytest.raises(ValueError, match="route_id is required"):
+            client.domains.refresh("  ")
+        with pytest.raises(ValueError, match="route_id is required"):
+            client.domains.repoint("", agent_id="a")
+        assert not mock_api.calls

@@ -28,20 +28,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from ..types.domains import DomainRoute, DomainVerification, VerifyResult
-
-
-def _exactly_one_target(runtime_id: Optional[str], port: Optional[int], agent_id: Optional[str]) -> None:
-    web = runtime_id is not None or port is not None
-    agent = agent_id is not None
-    if web == agent:
-        raise ValueError(
-            "exactly one target is required: runtime_id+port for a web service, "
-            "or agent_id for an agent endpoint"
-        )
-    if runtime_id is not None and port is None:
-        raise ValueError("port is required with runtime_id")
-    if port is not None and runtime_id is None:
-        raise ValueError("runtime_id is required with port")
+from .domains import _exactly_one_target, _validate_id
 
 
 class AsyncDomains:
@@ -81,6 +68,7 @@ class AsyncDomains:
 
     async def get(self, verification_id: str) -> DomainVerification:
         """Verification detail including the DNS instructions."""
+        _validate_id(verification_id, "verification_id")
         response = await self._make_domains_request("GET", f"/{verification_id}")
         return DomainVerification.from_api(response.json())
 
@@ -91,12 +79,18 @@ class AsyncDomains:
         exact TXT records found at the challenge name so the tenant can
         debug propagation without support involvement.
         """
+        _validate_id(verification_id, "verification_id")
         response = await self._make_domains_request("POST", f"/{verification_id}/verify")
         return VerifyResult.from_api(response.json())
 
     async def delete(self, verification_id: str) -> None:
-        """Withdraw a verification. Live routes on the domain must be
-        detached first — the API refuses withdrawal otherwise."""
+        """Withdraw a verification.
+
+        Existing routes keep serving — ownership, once proven and attached,
+        is not hostage to the challenge row — but no new attaches are
+        admitted until ownership is proven again.
+        """
+        _validate_id(verification_id, "verification_id")
         await self._make_domains_request("DELETE", f"/{verification_id}")
 
     # -- Routes --------------------------------------------------------------
@@ -148,6 +142,7 @@ class AsyncDomains:
 
     async def get_route(self, route_id: str) -> DomainRoute:
         """Route detail including DNS instructions and any last error."""
+        _validate_id(route_id, "route_id")
         response = await self._make_domains_request("GET", f"/routes/{route_id}")
         return DomainRoute.from_api(response.json())
 
@@ -162,6 +157,7 @@ class AsyncDomains:
     ) -> DomainRoute:
         """Re-point a route at a new target — the way an ``unbound`` route
         (its runtime ended) is revived without touching DNS."""
+        _validate_id(route_id, "route_id")
         _exactly_one_target(runtime_id, port, agent_id)
         body: Dict[str, Any] = {}
         if runtime_id is not None:
@@ -175,13 +171,15 @@ class AsyncDomains:
         return DomainRoute.from_api(response.json())
 
     async def detach(self, route_id: str) -> None:
-        """Detach a route: the hostname stops serving and its certificate
-        and its certificate state is cleaned up. Idempotent."""
+        """Detach a route: the hostname stops serving and the route is torn
+        down. Idempotent."""
+        _validate_id(route_id, "route_id")
         await self._make_domains_request("DELETE", f"/routes/{route_id}")
 
     async def refresh(self, route_id: str) -> DomainRoute:
         """Confirm DNS is configured and nudge certificate validation —
         the call that takes a route from ``pending_dns`` toward ``active``
         once the CNAME is live."""
+        _validate_id(route_id, "route_id")
         response = await self._make_domains_request("POST", f"/routes/{route_id}/refresh")
         return DomainRoute.from_api(response.json())
