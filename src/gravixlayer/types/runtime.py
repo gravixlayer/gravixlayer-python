@@ -663,7 +663,7 @@ class Runtime:
         self,
         port: int,
         *,
-        expires_in_seconds: int = 3600,
+        expires_in_seconds: Optional[int] = None,
         is_public: bool = False,
         rotate_token: bool = False,
     ) -> Any:
@@ -1103,7 +1103,7 @@ class RuntimeWebService:
             web_url=url,
             browser_url=str(data.get("browser_url") or url),
             service_url=service_url,
-            expires_at=str(data.get("expires_at") or ""),
+            expires_at=data.get("expires_at") or None,
             is_public=bool(data.get("is_public")),
             token=data.get("token"),
             subdomain=data.get("subdomain"),

@@ -74,7 +74,7 @@ class TestRuntimeServiceHandle:
         handle.close()
         assert [c.request.method for c in route.calls] == ["POST", "PUT", "PATCH", "DELETE"]
         assert (handle.web_url, handle.url, handle.browser_url, handle.service_url) == (SERVICE,) * 4
-        assert (handle.token, handle.port, handle.expires_at, handle.is_public) == ("svc-token", 8080, "", False)
+        assert (handle.token, handle.port, handle.expires_at, handle.is_public) == ("svc-token", 8080, None, False)
 
 
 class TestAsyncRuntimeServiceHandle:

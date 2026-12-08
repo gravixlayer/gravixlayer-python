@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `runtime.service(...)` / `web_url(...)`: `expires_in_seconds` now defaults to `None` — the service never expires unless a positive lifetime is passed. Explicit values are exact seconds, uncapped; pass `0` or omit for no expiry. `RuntimeWebService.expires_at` is `None` when the service never expires.
+
 ### Added
 - `recording_start` accepts `format` — `mp4` (default) or `hls` — sync, async, and on the bound handle; absent preserves the exact prior wire shape.
 - The bound browser handle (`runtime.browser.*`) reaches the full wave surface: `fill_form`, `fetch`, `pause_rules`, `captcha_solve`, `wait_control`, `action_status`, `action_cancel`, `bidi_endpoint`, and `bidi_endpoint_stop` — thin delegations to the resource client with identical signatures minus `runtime_id`. `open()` on the bound handle now forwards every open-time option (`stealth`, `allowed_domains`, `ignore_cert_errors`, `metadata`, `persona`, `fingerprint`, `block_resources`, `sign_agent_url`, `sign_key_seed`, `captcha_policy`, `captcha_solver`). The ergonomic pattern is no longer a second-class citizen.

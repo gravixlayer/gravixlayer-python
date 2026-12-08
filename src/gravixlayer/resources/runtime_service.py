@@ -47,7 +47,7 @@ class RuntimeServiceHandle:
         return self._info.port
 
     @property
-    def expires_at(self) -> str:
+    def expires_at(self) -> Optional[str]:
         return self._info.expires_at
 
     @property
@@ -113,7 +113,7 @@ class RuntimeServiceResource:
         runtime_id: str,
         port: int,
         *,
-        expires_in_seconds: int = 3600,
+        expires_in_seconds: Optional[int] = None,
         is_public: bool = False,
         rotate_token: bool = False,
     ) -> RuntimeServiceHandle:
@@ -131,7 +131,7 @@ class RuntimeServiceResource:
         runtime_id: str,
         port: int,
         *,
-        expires_in_seconds: int = 3600,
+        expires_in_seconds: Optional[int] = None,
         is_public: bool = False,
         rotate_token: bool = False,
     ) -> RuntimeWebService:
@@ -144,7 +144,7 @@ class RuntimeServiceResource:
             f"runtime/{runtime_id}/services",
             {
                 "port": port,
-                "expires_in_seconds": expires_in_seconds,
+                **({"expires_in_seconds": expires_in_seconds} if expires_in_seconds else {}),
                 "is_public": is_public,
                 "rotate_token": rotate_token,
             },
