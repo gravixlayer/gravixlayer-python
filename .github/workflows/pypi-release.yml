@@ -115,11 +115,29 @@ jobs:
           git tag -d "v$NEW_VERSION" 2>/dev/null || true
           git push origin --delete "v$NEW_VERSION" 2>/dev/null || true
 
+          # The tag must name the post-rebase commit: tagging first and then
+          # rebasing would strand it on the pre-rebase shape, publishing a
+          # commit nothing else references.
+          git pull --rebase origin main || true
           git tag "v$NEW_VERSION"
 
-          git pull --rebase origin main || true
-          git push origin main
-          git push origin "v$NEW_VERSION"
+          # Branch and tag go up in a single atomic push — see the long
+          # rationale in the Go SDK's auto-release, which shared this shape:
+          # split pushes race the remote's replication and the tag push dies
+          # with "missing necessary objects". One pack makes the tag target
+          # present by construction; --atomic makes the pair all-or-nothing;
+          # the retry is safe because an atomic push is idempotent.
+          for attempt in 1 2 3 4 5; do
+            if git push --atomic origin main "v$NEW_VERSION"; then
+              echo "main and tag v$NEW_VERSION pushed (attempt $attempt)"
+              break
+            fi
+            if [ "$attempt" = 5 ]; then
+              echo "push failed after 5 attempts" >&2
+              exit 1
+            fi
+            sleep $((attempt * 3))
+          done
 
       - name: Tag current version (no bump)
         if: steps.check.outputs.should_release == 'true' && steps.check.outputs.release_mode == 'publish_only'
