@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- Browser `open()` completeness (sync + async): `stealth` (automation-surface hygiene init script on every document), `allowed_domains` (comma-separated main-frame navigation allowlist), `ignore_cert_errors` (test environments only), and `metadata` (operator key-value labels) — all presence-tracked so default calls are wire-identical to before.
+- `downloads()` accepts the server's listing controls (sync + async): `filter` (substring match on filename/url), `state` (`in_progress`|`completed`|`canceled`), and `limit`/`offset` pagination.
+
+### Fixed
+- Concurrent first-use of `goto()`/auto-open no longer double-opens the default browser: the memoized open is now single-flight under a lock on both the sync (`threading.Lock`) and async (`asyncio.Lock`) resources. Previously, two threads/tasks entering `_ensure` together each opened a browser and one leaked.
+- The SSE parser now implements the specification's multi-line `data:` concatenation and blank-line frame dispatch. The server emits one data line per frame — behavior on today's wire is unchanged — but a future multi-line frame can no longer parse corrupt.
+- Wave-2 browser surfaces now carry wire-shape test coverage: open hardening fields, downloads filters, checksum threading, captcha-solver configuration, fingerprint pass-through, action cancel/fetch/pause rules, and async-mirror parity for the new parameters.
+
 - Browser surface completeness: `BrowserFingerprint`, `TargetSpec`, and `CaptchaSolver` TypedDicts are exported from the package root, and both `open()` signatures are typed against them — the full hardware-coherence block (`screen_width`/`screen_height`/`device_pixel_ratio`/`hardware_concurrency`/`device_memory_gb`/`webgl_vendor`/`webgl_renderer`/`color_depth`) and the complete locator vocabulary (`label`/`placeholder`/`alt`/`title`/`testid`/`nth`/`exact`/`pierce`/`inner`) are now documented, IDE-completable shapes rather than pass-through folklore. Zero runtime behavior change: TypedDicts are dicts at runtime and every existing caller passes unchanged.
 - `download()` gains `want_checksum` (sync + async) — the server's SHA-256 for integrity verification, composable with `meta_only` on one query string.
 

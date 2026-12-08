@@ -10,7 +10,9 @@ Coordinates work too when the surface isn't an element (canvas, WebGL).
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 from typing import TYPE_CHECKING, Any, AsyncIterator, Dict, Iterator, List, Optional, Tuple
 
 try:
@@ -40,10 +42,32 @@ def _iter_event_frames(lines: Any) -> Iterator[Dict[str, Any]]:
     decoded when it parses, otherwise carried verbatim."""
     seq: Optional[int] = None
     kind = "message"
+    data_lines: List[str] = []
+
+    def dispatch() -> Optional[Dict[str, Any]]:
+        nonlocal seq, kind, data_lines
+        if not data_lines:
+            return None
+        joined = "\n".join(data_lines)
+        try:
+            data: Any = json.loads(joined)
+        except json.JSONDecodeError:
+            data = joined
+        frame = {"seq": seq, "kind": kind, "data": data}
+        seq = None
+        kind = "message"
+        data_lines = []
+        return frame
+
     for raw in lines:
-        if not raw:
-            continue
         line = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw
+        line = line.rstrip("\r").rstrip("\n")
+        if not line:
+            # blank line — frame boundary per the SSE spec
+            frame = dispatch()
+            if frame is not None:
+                yield frame
+            continue
         if line.startswith(":"):
             continue
         field, _, value = line.partition(":")
@@ -56,23 +80,41 @@ def _iter_event_frames(lines: Any) -> Iterator[Dict[str, Any]]:
         elif field == "event":
             kind = value or "message"
         elif field == "data":
-            try:
-                data: Any = json.loads(value)
-            except json.JSONDecodeError:
-                data = value
-            yield {"seq": seq, "kind": kind, "data": data}
-            seq = None
-            kind = "message"
+            data_lines.append(value)
+    frame = dispatch()
+    if frame is not None:
+        yield frame
 
 
 async def _aiter_event_frames(lines: Any) -> AsyncIterator[Dict[str, Any]]:
     """Async counterpart of :func:`_iter_event_frames`."""
     seq: Optional[int] = None
     kind = "message"
+    data_lines: List[str] = []
+
+    def dispatch() -> Optional[Dict[str, Any]]:
+        nonlocal seq, kind, data_lines
+        if not data_lines:
+            return None
+        joined = "\n".join(data_lines)
+        try:
+            data: Any = json.loads(joined)
+        except json.JSONDecodeError:
+            data = joined
+        frame = {"seq": seq, "kind": kind, "data": data}
+        seq = None
+        kind = "message"
+        data_lines = []
+        return frame
+
     async for raw in lines:
-        if not raw:
-            continue
         line = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw
+        line = line.rstrip("\r").rstrip("\n")
+        if not line:
+            frame = dispatch()
+            if frame is not None:
+                yield frame
+            continue
         if line.startswith(":"):
             continue
         field, _, value = line.partition(":")
@@ -85,13 +127,10 @@ async def _aiter_event_frames(lines: Any) -> AsyncIterator[Dict[str, Any]]:
         elif field == "event":
             kind = value or "message"
         elif field == "data":
-            try:
-                data: Any = json.loads(value)
-            except json.JSONDecodeError:
-                data = value
-            yield {"seq": seq, "kind": kind, "data": data}
-            seq = None
-            kind = "message"
+            data_lines.append(value)
+    frame = dispatch()
+    if frame is not None:
+        yield frame
 
 
 def _target(target: Any) -> Optional[Dict[str, Any]]:
@@ -185,6 +224,10 @@ def _open_body(
     sign_key_seed: str = "",
     persona: str = "",
     captcha_solver: Optional[CaptchaSolver] = None,
+    stealth: bool = False,
+    allowed_domains: str = "",
+    ignore_cert_errors: bool = False,
+    metadata: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     body: Dict[str, Any] = {"engine": engine, "headless": headless}
     if profile_dir:
@@ -207,6 +250,14 @@ def _open_body(
         body["sign_key_seed"] = sign_key_seed
     if persona:
         body["persona"] = persona
+    if stealth:
+        body["stealth"] = True
+    if allowed_domains:
+        body["allowed_domains"] = allowed_domains
+    if ignore_cert_errors:
+        body["ignore_cert_errors"] = True
+    if metadata:
+        body["metadata"] = metadata
     return body
 
 
@@ -257,20 +308,37 @@ def _act(
 
 
 class RuntimeBrowserResource:
-    """Browser operations under ``client.runtime.browser``."""
+    """Browser operations under ``client.runtime.browser``.
 
-    __slots__ = ("_rt", "_default")
+    Design note — the ``POST .../browser/{bid}/mcp`` endpoint is deliberately
+    not exposed here. That route is a protocol adaptation of the browser tool
+    surface for MCP-native clients (agent runtimes speaking JSON-RPC), not a
+    capability: every one of its tools maps 1:1 onto operations this resource
+    already exposes in typed, first-class form. Calling through it would give
+    SDK users strictly less — untyped JSON-RPC envelopes instead of typed
+    methods, presence semantics, and validation. SDKs model capabilities, not
+    protocol bindings. A raw passthrough for users building MCP gateways is a
+    documented deferred decision, not an oversight."""
+
+    __slots__ = ("_rt", "_default", "_default_lock")
 
     def __init__(self, runtimes: "Runtimes"):
         self._rt = runtimes
         self._default: Dict[str, str] = {}
+        self._default_lock = threading.Lock()
 
     def _ensure(self, runtime_id: str) -> str:
-        """The default browser for a runtime — opened on first use."""
+        """The default browser for a runtime — opened on first use. The lock
+        keeps concurrent first-use from double-opening: one caller opens, the
+        rest reuse."""
         bid = self._default.get(runtime_id)
-        if not bid:
-            bid = self.open(runtime_id)["browser_id"]
-            self._default[runtime_id] = bid
+        if bid:
+            return bid
+        with self._default_lock:
+            bid = self._default.get(runtime_id)
+            if not bid:
+                bid = self.open(runtime_id)["browser_id"]
+                self._default[runtime_id] = bid
         return bid
 
     def goto(
@@ -322,6 +390,10 @@ class RuntimeBrowserResource:
         sign_key_seed: str = "",
         persona: str = "",
         captcha_solver: Optional[CaptchaSolver] = None,
+        stealth: bool = False,
+        allowed_domains: str = "",
+        ignore_cert_errors: bool = False,
+        metadata: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """Open a browser. Headed by default — the window is on the runtime's
         display, so ``view()`` and pixel actions work on it.
@@ -329,12 +401,19 @@ class RuntimeBrowserResource:
         ``captcha_policy="handoff"`` transfers live control to a human when
         a captcha challenge is detected. ``fingerprint`` applies a coherent
         device persona (``user_agent``, ``platform``, ``ua_full_version``,
-        ``locale``, ``timezone_id``, ``geolocation_*``, ``mobile``)."""
+        ``locale``, ``timezone_id``, ``geolocation_*``, ``mobile``).
+
+        ``stealth`` installs the automation-surface hygiene init script on
+        every document. ``allowed_domains`` is a comma-separated main-frame
+        navigation allowlist (empty = unrestricted). ``ignore_cert_errors``
+        accepts invalid certificates — test environments only, never
+        production. ``metadata`` attaches operator key-value labels."""
         _validate_runtime_id(runtime_id)
         return self._j(
             "POST", f"runtime/{runtime_id}/browser/open", _open_body(
                 engine, headless, profile_dir, args, url, captcha_policy, fingerprint,
                 block_resources, sign_agent_url, sign_key_seed, persona, captcha_solver,
+                stealth, allowed_domains, ignore_cert_errors, metadata,
             )
         )
 
@@ -786,13 +865,34 @@ class RuntimeBrowserResource:
             body["context_id"] = context_id
         return self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/targets", body)
 
-    def downloads(self, runtime_id: str, browser_id: str, wait_name: str = "", timeout_ms: int = 0) -> Dict[str, Any]:
-        """List downloads; ``wait_name`` blocks until that file lands."""
+    def downloads(
+        self,
+        runtime_id: str,
+        browser_id: str,
+        wait_name: str = "",
+        timeout_ms: int = 0,
+        filter: str = "",
+        state: str = "",
+        limit: int = 0,
+        offset: int = 0,
+    ) -> Dict[str, Any]:
+        """List downloads; ``wait_name`` blocks until that file lands.
+        ``filter`` substring-matches filename/url, ``state`` selects
+        in_progress|completed|canceled (empty = all), ``limit``/``offset``
+        paginate (limit 0 = all)."""
         _validate_runtime_id(runtime_id)
         body: Dict[str, Any] = {}
         if wait_name:
             body["wait_name"] = wait_name
             body["timeout_ms"] = timeout_ms or 30_000
+        if filter:
+            body["filter"] = filter
+        if state:
+            body["state"] = state
+        if limit:
+            body["limit"] = limit
+        if offset:
+            body["offset"] = offset
         return self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/downloads", body)
 
     def download(self, runtime_id: str, browser_id: str, download_id: str, meta_only: bool = False, want_checksum: bool = False) -> Dict[str, Any]:
@@ -1724,17 +1824,28 @@ class RuntimeBrowserResource:
 class AsyncRuntimeBrowserResource:
     """Async browser operations under ``client.runtime.browser``."""
 
-    __slots__ = ("_rt", "_default")
+    __slots__ = ("_rt", "_default", "_default_lock")
 
     def __init__(self, runtimes: "AsyncRuntimes"):
         self._rt = runtimes
         self._default: Dict[str, str] = {}
+        self._default_lock: Optional[asyncio.Lock] = None
 
     async def _ensure(self, runtime_id: str) -> str:
+        """The default browser for a runtime — opened on first use. The lock
+        keeps concurrent first-use from double-opening: one caller opens, the
+        rest reuse. Lazy-created because asyncio.Lock binds to the running
+        loop."""
         bid = self._default.get(runtime_id)
-        if not bid:
-            bid = (await self.open(runtime_id))["browser_id"]
-            self._default[runtime_id] = bid
+        if bid:
+            return bid
+        if self._default_lock is None:
+            self._default_lock = asyncio.Lock()
+        async with self._default_lock:
+            bid = self._default.get(runtime_id)
+            if not bid:
+                bid = (await self.open(runtime_id))["browser_id"]
+                self._default[runtime_id] = bid
         return bid
 
     async def goto(
@@ -1785,12 +1896,17 @@ class AsyncRuntimeBrowserResource:
         sign_key_seed: str = "",
         persona: str = "",
         captcha_solver: Optional[CaptchaSolver] = None,
+        stealth: bool = False,
+        allowed_domains: str = "",
+        ignore_cert_errors: bool = False,
+        metadata: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         _validate_runtime_id(runtime_id)
         return await self._j(
             "POST", f"runtime/{runtime_id}/browser/open", _open_body(
                 engine, headless, profile_dir, args, url, captcha_policy, fingerprint,
                 block_resources, sign_agent_url, sign_key_seed, persona, captcha_solver,
+                stealth, allowed_domains, ignore_cert_errors, metadata,
             )
         )
 
@@ -2214,13 +2330,29 @@ class AsyncRuntimeBrowserResource:
         return await self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/targets", body)
 
     async def downloads(
-        self, runtime_id: str, browser_id: str, wait_name: str = "", timeout_ms: int = 0
+        self,
+        runtime_id: str,
+        browser_id: str,
+        wait_name: str = "",
+        timeout_ms: int = 0,
+        filter: str = "",
+        state: str = "",
+        limit: int = 0,
+        offset: int = 0,
     ) -> Dict[str, Any]:
         _validate_runtime_id(runtime_id)
         body: Dict[str, Any] = {}
         if wait_name:
             body["wait_name"] = wait_name
             body["timeout_ms"] = timeout_ms or 30_000
+        if filter:
+            body["filter"] = filter
+        if state:
+            body["state"] = state
+        if limit:
+            body["limit"] = limit
+        if offset:
+            body["offset"] = offset
         return await self._j("POST", f"runtime/{runtime_id}/browser/{_q(browser_id)}/downloads", body)
 
     async def download(
