@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Added
+- `recording_start` accepts `format` — `mp4` (default) or `hls` — sync, async, and on the bound handle; absent preserves the exact prior wire shape.
+- The bound browser handle (`runtime.browser.*`) reaches the full wave surface: `fill_form`, `fetch`, `pause_rules`, `captcha_solve`, `wait_control`, `action_status`, `action_cancel`, `bidi_endpoint`, and `bidi_endpoint_stop` — thin delegations to the resource client with identical signatures minus `runtime_id`. `open()` on the bound handle now forwards every open-time option (`stealth`, `allowed_domains`, `ignore_cert_errors`, `metadata`, `persona`, `fingerprint`, `block_resources`, `sign_agent_url`, `sign_key_seed`, `captcha_policy`, `captcha_solver`). The ergonomic pattern is no longer a second-class citizen.
 - Browser `open()` completeness (sync + async): `stealth` (automation-surface hygiene init script on every document), `allowed_domains` (comma-separated main-frame navigation allowlist), `ignore_cert_errors` (test environments only), and `metadata` (operator key-value labels) — all presence-tracked so default calls are wire-identical to before.
 - `downloads()` accepts the server's listing controls (sync + async): `filter` (substring match on filename/url), `state` (`in_progress`|`completed`|`canceled`), and `limit`/`offset` pagination.
 

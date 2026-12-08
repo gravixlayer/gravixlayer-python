@@ -781,3 +781,92 @@ class TestSupportingTypes:
     def test_template_list(self):
         tl = TemplateList(templates=[], limit=100, offset=0)
         assert tl.limit == 100
+
+class TestRuntimeBrowserBoundWaveMethods:
+    """Bound browser handle delegates the wave surfaces — the ergonomic
+    ``runtime.browser.*`` pattern must reach every shipped feature."""
+
+    def _make(self):
+        rt = Runtime(runtime_id="12345678-1234-5678-1234-567812345678", status="running")
+        mock_client = MagicMock()
+        rt._client = mock_client
+        return rt, mock_client
+
+    def test_fill_form_delegates(self):
+        rt, mc = self._make()
+        fields = [{"target": {"by": "css", "value": "#e"}, "text": "ops@example.com"}]
+        rt.browser.fill_form("b1", fields, idempotency_key="form-1", wait=False)
+        mc.runtime.browser.fill_form.assert_called_once_with(
+            rt.runtime_id, "b1", fields,
+            target_id="", settle=True, settle_timeout_ms=0, target_timeout_ms=0,
+            idempotency_key="form-1", wait=False,
+        )
+
+    def test_fetch_delegates(self):
+        rt, mc = self._make()
+        rt.browser.fetch("b1", "https://example.com/api", max_bytes=1000, disable_cache=True)
+        mc.runtime.browser.fetch.assert_called_once_with(
+            rt.runtime_id, "b1", "https://example.com/api",
+            target_id="", timeout_ms=0, max_bytes=1000, disable_cache=True,
+        )
+
+    def test_pause_rules_delegates(self):
+        rt, mc = self._make()
+        rules = [{"kind": "captcha"}, {"kind": "url", "pattern": "/checkout"}]
+        rt.browser.pause_rules("b1", rules)
+        mc.runtime.browser.pause_rules.assert_called_once_with(rt.runtime_id, "b1", rules)
+
+    def test_captcha_solve_delegates(self):
+        rt, mc = self._make()
+        rt.browser.captcha_solve("b1", "tok-1", target_id="t1")
+        mc.runtime.browser.captcha_solve.assert_called_once_with(
+            rt.runtime_id, "b1", "tok-1", target_id="t1")
+
+    def test_wait_control_delegates(self):
+        rt, mc = self._make()
+        rt.browser.wait_control("b1", "shared", timeout_ms=60_000)
+        mc.runtime.browser.wait_control.assert_called_once_with(
+            rt.runtime_id, "b1", "shared", timeout_ms=60_000)
+
+    def test_action_status_delegates(self):
+        rt, mc = self._make()
+        rt.browser.action_status("b1", "op-1", wait_ms=5000)
+        mc.runtime.browser.action_status.assert_called_once_with(
+            rt.runtime_id, "b1", "op-1", wait_ms=5000)
+
+    def test_action_cancel_delegates(self):
+        rt, mc = self._make()
+        rt.browser.action_cancel("b1", "op-1", grace_ms=2000)
+        mc.runtime.browser.action_cancel.assert_called_once_with(
+            rt.runtime_id, "b1", "op-1", grace_ms=2000)
+
+    def test_bidi_endpoint_delegates(self):
+        rt, mc = self._make()
+        rt.browser.bidi_endpoint("b1", port=9222)
+        mc.runtime.browser.bidi_endpoint.assert_called_once_with(
+            rt.runtime_id, "b1", port=9222, token="")
+
+    def test_bidi_endpoint_stop_delegates(self):
+        rt, mc = self._make()
+        rt.browser.bidi_endpoint_stop("b1")
+        mc.runtime.browser.bidi_endpoint_stop.assert_called_once_with(rt.runtime_id, "b1")
+
+    def test_open_forwards_hardening_and_persona_options(self):
+        rt, mc = self._make()
+        rt.browser.open(
+            url="https://example.com", stealth=True,
+            allowed_domains="example.com", metadata={"team": "qa"},
+            persona="seed-1", block_resources=["image"],
+            sign_agent_url="https://keys.example.com", sign_key_seed="seed",
+            captcha_policy="handoff", ignore_cert_errors=True,
+        )
+        mc.runtime.browser.open.assert_called_once_with(
+            rt.runtime_id,
+            engine="chromium", headless=False, profile_dir="", args=None,
+            url="https://example.com", captcha_policy="handoff", fingerprint=None,
+            block_resources=["image"], sign_agent_url="https://keys.example.com",
+            sign_key_seed="seed", persona="seed-1", captcha_solver=None,
+            stealth=True, allowed_domains="example.com", ignore_cert_errors=True,
+            metadata={"team": "qa"},
+        )
+

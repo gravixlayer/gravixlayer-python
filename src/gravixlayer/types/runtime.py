@@ -2092,10 +2092,37 @@ class RuntimeBrowserBound:
         profile_dir: str = "",
         args: Optional[List[str]] = None,
         url: str = "",
+        captcha_policy: str = "",
+        fingerprint: Any = None,
+        block_resources: Optional[List[str]] = None,
+        sign_agent_url: str = "",
+        sign_key_seed: str = "",
+        persona: str = "",
+        captcha_solver: Any = None,
+        stealth: bool = False,
+        allowed_domains: str = "",
+        ignore_cert_errors: bool = False,
+        metadata: Optional[Dict[str, str]] = None,
     ) -> Any:
         rid, client = self._rc()
         return client.runtime.browser.open(
-            rid, engine=engine, headless=headless, profile_dir=profile_dir, args=args, url=url
+            rid,
+            engine=engine,
+            headless=headless,
+            profile_dir=profile_dir,
+            args=args,
+            url=url,
+            captcha_policy=captcha_policy,
+            fingerprint=fingerprint,
+            block_resources=block_resources,
+            sign_agent_url=sign_agent_url,
+            sign_key_seed=sign_key_seed,
+            persona=persona,
+            captcha_solver=captcha_solver,
+            stealth=stealth,
+            allowed_domains=allowed_domains,
+            ignore_cert_errors=ignore_cert_errors,
+            metadata=metadata,
         )
 
     def goto(self, url: str, target_id: str = "", wait_until: str = "load", timeout_ms: int = 30_000) -> Any:
@@ -2795,9 +2822,13 @@ class RuntimeBrowserBound:
         rid, client = self._rc()
         return client.runtime.browser.download_delete(rid, browser_id, download_id, delete_file=delete_file)
 
-    def recording_start(self, browser_id: str, target_id: str, fps: int = 0, quality: int = 0) -> Any:
+    def recording_start(
+        self, browser_id: str, target_id: str, fps: int = 0, quality: int = 0, format: str = ""
+    ) -> Any:
         rid, client = self._rc()
-        return client.runtime.browser.recording_start(rid, browser_id, target_id, fps=fps, quality=quality)
+        return client.runtime.browser.recording_start(
+            rid, browser_id, target_id, fps=fps, quality=quality, format=format
+        )
 
     def recording_stop(self, browser_id: str, target_id: str) -> Any:
         rid, client = self._rc()
@@ -2831,6 +2862,78 @@ class RuntimeBrowserBound:
     def fork(self, browser_id: str, count: int = 1, url: str = "", target_id: str = "") -> Any:
         rid, client = self._rc()
         return client.runtime.browser.fork(rid, browser_id, count=count, url=url, target_id=target_id)
+
+    def fill_form(
+        self,
+        browser_id: str,
+        fields: List[Dict[str, Any]],
+        target_id: str = "",
+        settle: bool = True,
+        settle_timeout_ms: int = 0,
+        target_timeout_ms: int = 0,
+        idempotency_key: str = "",
+        wait: Optional[bool] = None,
+    ) -> Any:
+        rid, client = self._rc()
+        return client.runtime.browser.fill_form(
+            rid,
+            browser_id,
+            fields,
+            target_id=target_id,
+            settle=settle,
+            settle_timeout_ms=settle_timeout_ms,
+            target_timeout_ms=target_timeout_ms,
+            idempotency_key=idempotency_key,
+            wait=wait,
+        )
+
+    def fetch(
+        self,
+        browser_id: str,
+        url: str,
+        target_id: str = "",
+        timeout_ms: int = 0,
+        max_bytes: int = 0,
+        disable_cache: bool = False,
+    ) -> Any:
+        rid, client = self._rc()
+        return client.runtime.browser.fetch(
+            rid,
+            browser_id,
+            url,
+            target_id=target_id,
+            timeout_ms=timeout_ms,
+            max_bytes=max_bytes,
+            disable_cache=disable_cache,
+        )
+
+    def pause_rules(self, browser_id: str, rules: List[Dict[str, str]]) -> Any:
+        rid, client = self._rc()
+        return client.runtime.browser.pause_rules(rid, browser_id, rules)
+
+    def captcha_solve(self, browser_id: str, token: str, target_id: str = "") -> Any:
+        rid, client = self._rc()
+        return client.runtime.browser.captcha_solve(rid, browser_id, token, target_id=target_id)
+
+    def wait_control(self, browser_id: str, mode: str, timeout_ms: int = 0) -> Any:
+        rid, client = self._rc()
+        return client.runtime.browser.wait_control(rid, browser_id, mode, timeout_ms=timeout_ms)
+
+    def action_status(self, browser_id: str, command_id: str, wait_ms: int = 0) -> Any:
+        rid, client = self._rc()
+        return client.runtime.browser.action_status(rid, browser_id, command_id, wait_ms=wait_ms)
+
+    def action_cancel(self, browser_id: str, command_id: str, grace_ms: int = 0) -> Any:
+        rid, client = self._rc()
+        return client.runtime.browser.action_cancel(rid, browser_id, command_id, grace_ms=grace_ms)
+
+    def bidi_endpoint(self, browser_id: str, port: int = 0, token: str = "") -> Any:
+        rid, client = self._rc()
+        return client.runtime.browser.bidi_endpoint(rid, browser_id, port=port, token=token)
+
+    def bidi_endpoint_stop(self, browser_id: str) -> Any:
+        rid, client = self._rc()
+        return client.runtime.browser.bidi_endpoint_stop(rid, browser_id)
 
 
 class RuntimeDesktopBound:

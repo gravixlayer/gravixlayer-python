@@ -208,3 +208,34 @@ class TestAsyncMirrorWave2:
             await client.runtime.browser.downloads(VALID_UUID, BID, filter="f", state="canceled", limit=5, offset=1)
         body = json.loads(mock_api.calls[-1].request.content)
         assert body == {"filter": "f", "state": "canceled", "limit": 5, "offset": 1}
+
+class TestRecordingFormat:
+    def test_recording_start_threads_format(self, client, mock_api):
+        """format rides the recording-start body when set."""
+        mock_api.post(f"{SB}/{VALID_UUID}/browser/{BID}/targets/t1/recording/start").mock(
+            return_value=httpx.Response(200, json={"recording_id": "trec-1", "path": "/x", "started": True})
+        )
+        client.runtime.browser.recording_start(VALID_UUID, BID, "t1", fps=15, format="hls")
+        body = json.loads(mock_api.calls[-1].request.content)
+        assert body["format"] == "hls"
+        assert body["fps"] == 15
+
+    def test_recording_start_omits_format_when_unset(self, client, mock_api):
+        """absent format preserves the legacy wire exactly."""
+        mock_api.post(f"{SB}/{VALID_UUID}/browser/{BID}/targets/t1/recording/start").mock(
+            return_value=httpx.Response(200, json={"recording_id": "trec-1", "path": "/x", "started": True})
+        )
+        client.runtime.browser.recording_start(VALID_UUID, BID, "t1")
+        body = json.loads(mock_api.calls[-1].request.content)
+        assert "format" not in body
+
+    @pytest.mark.asyncio
+    async def test_recording_start_threads_format_async(self, mock_api):
+        mock_api.post(f"{SB}/{VALID_UUID}/browser/{BID}/targets/t1/recording/start").mock(
+            return_value=httpx.Response(200, json={"recording_id": "trec-1", "path": "/x", "started": True})
+        )
+        async with AsyncGravixLayer(api_key=TEST_API_KEY, base_url=TEST_BASE_URL) as client:
+            await client.runtime.browser.recording_start(VALID_UUID, BID, "t1", format="hls")
+        body = json.loads(mock_api.calls[-1].request.content)
+        assert body["format"] == "hls"
+

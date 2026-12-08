@@ -1738,15 +1738,24 @@ class RuntimeBrowserResource:
         return self._j("DELETE", endpoint)
 
     def recording_start(
-        self, runtime_id: str, browser_id: str, target_id: str, fps: int = 0, quality: int = 0
+        self,
+        runtime_id: str,
+        browser_id: str,
+        target_id: str,
+        fps: int = 0,
+        quality: int = 0,
+        format: str = "",
     ) -> Dict[str, Any]:
         """Start a per-target video recording (works headless) → recording
-        handle."""
+        handle. ``format`` is ``mp4`` (default — the single-file archival
+        form) or ``hls`` (the keyframe-aligned segment package for streaming
+        playback), fixed for the recording's life."""
         _validate_runtime_id(runtime_id)
         return self._j(
             "POST",
             f"runtime/{runtime_id}/browser/{_q(browser_id)}/targets/{_q(target_id)}/recording/start",
-            {k: v for k, v in (("fps", fps), ("quality", quality)) if v},
+            {k: v for k, v in (("fps", fps), ("quality", quality)) if v}
+            | ({"format": format} if format else {}),
         )
 
     def recording_stop(self, runtime_id: str, browser_id: str, target_id: str) -> Dict[str, Any]:
@@ -3160,14 +3169,22 @@ class AsyncRuntimeBrowserResource:
         return await self._j("DELETE", endpoint)
 
     async def recording_start(
-        self, runtime_id: str, browser_id: str, target_id: str, fps: int = 0, quality: int = 0
+        self,
+        runtime_id: str,
+        browser_id: str,
+        target_id: str,
+        fps: int = 0,
+        quality: int = 0,
+        format: str = "",
     ) -> Dict[str, Any]:
-        """Start a per-target video recording (works headless)."""
+        """Async variant of the sync ``recording_start`` — ``format`` selects
+        ``mp4`` (default) or ``hls``, fixed for the recording's life."""
         _validate_runtime_id(runtime_id)
         return await self._j(
             "POST",
             f"runtime/{runtime_id}/browser/{_q(browser_id)}/targets/{_q(target_id)}/recording/start",
-            {k: v for k, v in (("fps", fps), ("quality", quality)) if v},
+            {k: v for k, v in (("fps", fps), ("quality", quality)) if v}
+            | ({"format": format} if format else {}),
         )
 
     async def recording_stop(self, runtime_id: str, browser_id: str, target_id: str) -> Dict[str, Any]:
