@@ -5,7 +5,7 @@ Official Python client for the Gravix Layer API. Provides cloud runtime
 environments and template management for AI workloads.
 """
 
-__version__ = "0.1.131"
+__version__ = "0.1.132"
 
 from .resources.runtime_browser import BrowserFingerprint, CaptchaSolver, TargetSpec
 from .resources.runtime_command import AsyncCommandHandle, CommandHandle
