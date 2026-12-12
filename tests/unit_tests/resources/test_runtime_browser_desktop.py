@@ -93,6 +93,50 @@ class TestSyncDisplay:
         assert body["settle_ms"] == 200 and body["timeout_ms"] == 5000
         assert body["observe"]["if_rev"] == 41
 
+    def test_act_with_a11y_observation(self, client, mock_api):
+        """The combined observation: a11y options ride the request, the
+        tree digest rides the reply — one round trip, both halves."""
+        mock_api.post(f"{SB}/{VALID_UUID}/display/act").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "settled": True,
+                    "rev": 43,
+                    "screenshot": {"data": "UE5H", "format": "png", "rev": 43},
+                    "a11y": {
+                        "rev": 9,
+                        "truncated": False,
+                        "elements": [{"ref": "e1", "role": "push-button", "name": "Save"}],
+                    },
+                },
+            )
+        )
+        r = client.runtime.desktop.act(
+            VALID_UUID,
+            actions=[{"kind": "click", "mouse": {"x": 10, "y": 20}}],
+            observe={"format": "png"},
+            a11y={"max_depth": 4, "limit": 200, "visible_only": True},
+        )
+        assert r["a11y"]["elements"][0]["ref"] == "e1"
+        assert r["a11y"]["rev"] == 9
+        body = json.loads(mock_api.calls[-1].request.content)
+        assert body["a11y"]["max_depth"] == 4
+        assert body["a11y"]["limit"] == 200
+        assert body["a11y"]["visible_only"] is True
+
+    def test_act_secret_ref_passes_through(self, client, mock_api):
+        """A type action may carry secret_ref — the body passes it to the
+        platform untouched; resolution is the control plane's job."""
+        mock_api.post(f"{SB}/{VALID_UUID}/display/act").mock(
+            return_value=httpx.Response(200, json={"settled": True, "rev": 1})
+        )
+        client.runtime.desktop.act(
+            VALID_UUID,
+            actions=[{"kind": "type", "key": {}, "secret_ref": "vault-login"}],
+        )
+        body = json.loads(mock_api.calls[-1].request.content)
+        assert body["actions"][0]["secret_ref"] == "vault-login"
+
     def test_screenshot_if_rev(self, client, mock_api):
         mock_api.post(f"{SB}/{VALID_UUID}/display/screenshot").mock(
             return_value=httpx.Response(200, json={"data": "", "rev": 7, "unchanged": True})
@@ -859,6 +903,20 @@ class TestDisplayCU1:
         body = json.loads(mock_api.calls[-1].request.content)
         assert body["text"] == "big block" and body["mode"] == "paste"
 
+    def test_type_secret_ref_passes_through_without_text(self, client, mock_api):
+        mock_api.post(f"{SB}/{VALID_UUID}/display/keyboard/type").mock(
+            return_value=httpx.Response(200, json={"ok": True})
+        )
+        client.runtime.desktop.type(VALID_UUID, secret_ref="vault-login")
+        body = json.loads(mock_api.calls[-1].request.content)
+        assert body["secret_ref"] == "vault-login"
+        assert body["text"] == ""
+
+    def test_type_secret_ref_with_text_rejected(self, client, mock_api):
+        import pytest
+        with pytest.raises(ValueError):
+            client.runtime.desktop.type(VALID_UUID, "literal", secret_ref="vault-login")
+
     def test_press_and_hotkey_modifiers(self, client, mock_api):
         mock_api.post(f"{SB}/{VALID_UUID}/display/keyboard/press").mock(
             return_value=httpx.Response(200, json={"ok": True})
@@ -1346,6 +1404,113 @@ class TestDesktopRecording:
         )
         with pytest.raises(Exception):
             client.runtime.desktop.recording_video(VALID_UUID, "r9")
+
+
+class TestStreamingArtifactDownloads:
+    """Artifact downloads stream to disk in constant memory — recordings
+    run to multiple gigabytes at the bitrate ceiling over the duration
+    cap, and buffering whole would let one download OOM the client."""
+
+    def test_download_recording_video_writes_exact_bytes(self, client, mock_api, tmp_path):
+        payload = b"MP4" + bytes(2 * 1024 * 1024)
+        mock_api.get(f"{SB}/{VALID_UUID}/display/recordings/r1/video").mock(
+            return_value=httpx.Response(200, content=payload)
+        )
+        out = tmp_path / "nested" / "vid.mp4"
+        client.runtime.desktop.download_recording_video(VALID_UUID, "r1", str(out))
+        assert out.read_bytes() == payload, "the file carries the exact stream bytes"
+
+    def test_download_recording_trajectory_writes_bytes(self, client, mock_api, tmp_path):
+        mock_api.get(f"{SB}/{VALID_UUID}/display/recordings/r1/trajectory").mock(
+            return_value=httpx.Response(200, content=b'{"a":1}\n' * 1000)
+        )
+        out = tmp_path / "traj.ndjson"
+        client.runtime.desktop.download_recording_trajectory(VALID_UUID, "r1", str(out))
+        assert out.read_bytes() == b'{"a":1}\n' * 1000
+
+    def test_download_archive_video_hits_tenant_route(self, client, mock_api, tmp_path):
+        import tests.utils as u
+        mock_api.get(f"{u.AGENTS_BASE}/recordings/a1/video").mock(
+            return_value=httpx.Response(200, content=b"ARCHIVED")
+        )
+        out = tmp_path / "a.mp4"
+        client.runtime.desktop.download_archive_video("a1", str(out))
+        assert out.read_bytes() == b"ARCHIVED"
+
+    def test_download_archive_trajectory_hits_tenant_route(self, client, mock_api, tmp_path):
+        import tests.utils as u
+        mock_api.get(f"{u.AGENTS_BASE}/recordings/a1/trajectory").mock(
+            return_value=httpx.Response(200, content=b"t")
+        )
+        out = tmp_path / "a.ndjson"
+        client.runtime.desktop.download_archive_trajectory("a1", str(out))
+        assert out.read_bytes() == b"t"
+
+    def test_failed_download_removes_partial_file(self, tmp_path):
+        """A stream that dies mid-write must not leave a partial artifact
+        masquerading as a finished download."""
+        from gravixlayer.resources.runtime_display import _stream_to_file
+
+        class DieMidStream:
+            def iter_bytes(self, chunk_size=1024):
+                yield b"partial"
+                raise httpx.ReadError("connection dropped")
+
+            def close(self):
+                pass
+
+        out = tmp_path / "partial.mp4"
+        with pytest.raises(httpx.ReadError):
+            _stream_to_file(DieMidStream(), str(out))
+        assert not out.exists(), "the partial file is removed with the failure"
+
+    def test_sync_helper_writes_in_chunks(self, tmp_path):
+        from gravixlayer.resources.runtime_display import _stream_to_file
+
+        class Chunked:
+            def __init__(self):
+                self.sizes = []
+
+            def iter_bytes(self, chunk_size=1024):
+                data = bytes(chunk_size * 3 + 17)
+                for i in range(0, len(data), chunk_size):
+                    yield data[i:i + chunk_size]
+
+            def close(self):
+                pass
+
+        out = tmp_path / "c.bin"
+        _stream_to_file(Chunked(), str(out))
+        assert len(out.read_bytes()) == 1024 * 1024 * 3 + 17
+
+    @pytest.mark.asyncio
+    async def test_async_download_archive_video(self, mock_api, tmp_path):
+        import tests.utils as u
+        payload = b"A" * (3 * 1024 * 1024)
+        mock_api.get(f"{u.AGENTS_BASE}/recordings/a1/video").mock(
+            return_value=httpx.Response(200, content=payload)
+        )
+        out = tmp_path / "av.mp4"
+        async with AsyncGravixLayer(api_key=TEST_API_KEY, base_url=TEST_BASE_URL) as client:
+            await client.runtime.desktop.download_archive_video("a1", str(out))
+        assert out.read_bytes() == payload
+
+    @pytest.mark.asyncio
+    async def test_async_failed_download_removes_partial(self, tmp_path):
+        from gravixlayer.resources.runtime_display import _astream_to_file
+
+        class DieMidStream:
+            async def aiter_bytes(self, chunk_size=1024):
+                yield b"partial"
+                raise httpx.ReadError("connection dropped")
+
+            async def aclose(self):
+                pass
+
+        out = tmp_path / "partial.mp4"
+        with pytest.raises(httpx.ReadError):
+            await _astream_to_file(DieMidStream(), str(out))
+        assert not out.exists()
 
 
 # ===================================================================

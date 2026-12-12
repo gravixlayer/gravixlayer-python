@@ -22,6 +22,58 @@ if TYPE_CHECKING:
     from .async_runtime import AsyncRuntimes
 
 
+#: One streaming-write chunk for artifact downloads. Artifacts run to
+#: multiple gigabytes at the encoder's bitrate ceiling over the recording
+#: duration cap, so downloads stream to disk — buffering whole would let a
+#: single artifact OOM the client process.
+_DOWNLOAD_CHUNK_BYTES = 1024 * 1024
+
+
+def _stream_to_file(response: Any, path: str) -> None:
+    """Write a streamed httpx response to ``path`` in constant memory.
+
+    A failed stream removes the partial file — an incomplete artifact
+    must never masquerade as a finished download.
+    """
+    import os
+    parent = os.path.dirname(os.path.abspath(path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    try:
+        with open(path, "wb") as f:
+            for chunk in response.iter_bytes(chunk_size=_DOWNLOAD_CHUNK_BYTES):
+                f.write(chunk)
+    except BaseException:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        raise
+    finally:
+        response.close()
+
+
+async def _astream_to_file(response: Any, path: str) -> None:
+    """Async twin of :func:`_stream_to_file` — same constant-memory,
+    same partial-file honesty."""
+    import os
+    parent = os.path.dirname(os.path.abspath(path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    try:
+        with open(path, "wb") as f:
+            async for chunk in response.aiter_bytes(chunk_size=_DOWNLOAD_CHUNK_BYTES):
+                f.write(chunk)
+    except BaseException:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        raise
+    finally:
+        await response.aclose()
+
+
 def _shot_body(format: str, region: Optional[Dict[str, int]], quality: int,
                scale_pct: int, wait_stable_ms: int, timeout_ms: int,
                max_width: int, max_height: int, cursor: bool,
@@ -238,14 +290,19 @@ class RuntimeDisplayResource:
         _put(body, "coordinate_space", coordinate_space or None)
         return self._j("POST", f"runtime/{runtime_id}/display/mouse/scroll", body)
 
-    def type(self, runtime_id: str, text: str, delay_ms: int = 0,
-             mode: str = "") -> Dict[str, Any]:
+    def type(self, runtime_id: str, text: str = "", delay_ms: int = 0,
+             mode: str = "", secret_ref: str = "") -> Dict[str, Any]:
         """Type text as synthetic keystrokes. ``mode="paste"`` stages the
         text on the clipboard and sends ctrl+v — faster and lossless for
-        large blocks."""
+        large blocks. ``secret_ref`` names a runtime-attached secret typed
+        without entering the caller's context — pass it instead of text,
+        never alongside it."""
         _validate_runtime_id(runtime_id)
+        if secret_ref and text:
+            raise ValueError("pass secret_ref instead of text, never both")
         body: Dict[str, Any] = {"text": text, "delay_ms": delay_ms}
         _put(body, "mode", mode or None)
+        _put(body, "secret_ref", secret_ref or None)
         return self._j("POST", f"runtime/{runtime_id}/display/keyboard/type", body)
 
     def press(self, runtime_id: str, key: str,
@@ -316,7 +373,8 @@ class RuntimeDisplayResource:
 
     def act(self, runtime_id: str, actions: List[Dict[str, Any]],
             settle_ms: int = 0, timeout_ms: int = 0,
-            observe: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+            observe: Optional[Dict[str, Any]] = None,
+            a11y: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """One agent step in one call: run ``actions`` in order, wait for
         the screen to settle, return the observation.
 
@@ -326,11 +384,18 @@ class RuntimeDisplayResource:
         (``{"kind": "click", "x": 10, "y": 20, "button": "left"}``);
         ``kind`` decides which fields apply. ``{"kind": "wait",
         "ms": 300}`` (or ``duration_ms``) pauses the batch for a fixed
-        interval. ``observe`` is a screenshot options dict (``format``,
-        ``region``, ``quality``, ``scale_pct``/``max_width``/
-        ``max_height``, ``cursor``, ``if_rev``); omit it for no image.
-        Returns ``{settled, rev, screenshot}`` — ``screenshot.rev`` feeds
-        the next call's ``if_rev`` to skip unchanged frames."""
+        interval. A type action may carry ``secret_ref`` instead of
+        ``text`` — the named runtime-attached secret is resolved and
+        typed without ever entering the caller's context. ``observe`` is
+        a screenshot options dict (``format``, ``region``, ``quality``,
+        ``scale_pct``/``max_width``/``max_height``, ``cursor``,
+        ``if_rev``); omit it for no image. ``a11y`` is a tree options
+        dict (``scope``, ``app``, ``pid``, ``max_depth``, ``limit``,
+        ``visible_only``, ``roles``, ``name``, ``diff``, ``rev``); pass
+        it to fuse the semantic tree into the same round trip as the
+        pixels — one observation, both halves. Returns ``{settled, rev,
+        screenshot, a11y}`` — ``screenshot.rev`` feeds the next call's
+        ``if_rev`` to skip unchanged frames."""
         _validate_runtime_id(runtime_id)
         body: Dict[str, Any] = {"actions": actions}
         if settle_ms:
@@ -339,6 +404,8 @@ class RuntimeDisplayResource:
             body["timeout_ms"] = timeout_ms
         if observe:
             body["observe"] = observe
+        if a11y:
+            body["a11y"] = a11y
         return self._j("POST", f"runtime/{runtime_id}/display/act", body)
 
     # -- geometry / windows / apps ------------------------------------------
@@ -605,6 +672,69 @@ class RuntimeDisplayResource:
             f"runtime/{runtime_id}/display/recordings/{_q(rec_id)}/trajectory")
         return r.content
 
+    def recording_archive(self, runtime_id: str, rec_id: str) -> Dict[str, Any]:
+        """Copy the recording's artifacts into durable platform storage —
+        audit evidence that survives the runtime. Returns the archive
+        descriptor including ``archive_id``."""
+        _validate_runtime_id(runtime_id)
+        return self._j("POST",
+                       f"runtime/{runtime_id}/display/recordings/{_q(rec_id)}/archive", {})
+
+    def recording_archives(self) -> Dict[str, Any]:
+        """The account's recording archive inventory, newest first. Archives
+        outlive the runtimes that produced them."""
+        return self._j("GET", "recordings")
+
+    def archive_video(self, archive_id: str) -> bytes:
+        """An archived recording's MP4 bytes — retrievable after the runtime
+        is destroyed."""
+        r = self._rt._make_agents_request("GET", f"recordings/{_q(archive_id)}/video")
+        return r.content
+
+    def archive_trajectory(self, archive_id: str) -> bytes:
+        """An archived recording's event trajectory (ndjson) as bytes."""
+        r = self._rt._make_agents_request("GET", f"recordings/{_q(archive_id)}/trajectory")
+        return r.content
+
+    def download_recording_video(self, runtime_id: str, rec_id: str, path: str) -> None:
+        """Stream the recording's MP4 to a local file in constant memory.
+
+        Artifacts run to multiple gigabytes at the encoder's bitrate ceiling
+        over the recording duration cap — prefer this over the bytes-returning
+        ``recording_video`` for anything but small clips. A failed download
+        removes the partial file."""
+        _validate_runtime_id(runtime_id)
+        r = self._rt._make_agents_request(
+            "GET", f"runtime/{runtime_id}/display/recordings/{_q(rec_id)}/video",
+            stream=True)
+        _stream_to_file(r, path)
+
+    def download_recording_trajectory(self, runtime_id: str, rec_id: str, path: str) -> None:
+        """Stream the recording's event trajectory (ndjson) to a local file.
+        Same constant-memory and partial-file semantics as
+        ``download_recording_video``."""
+        _validate_runtime_id(runtime_id)
+        r = self._rt._make_agents_request(
+            "GET", f"runtime/{runtime_id}/display/recordings/{_q(rec_id)}/trajectory",
+            stream=True)
+        _stream_to_file(r, path)
+
+    def download_archive_video(self, archive_id: str, path: str) -> None:
+        """Stream an archived recording's MP4 to a local file in constant
+        memory — retrievable after the runtime is destroyed. A failed
+        download removes the partial file."""
+        r = self._rt._make_agents_request(
+            "GET", f"recordings/{_q(archive_id)}/video", stream=True)
+        _stream_to_file(r, path)
+
+    def download_archive_trajectory(self, archive_id: str, path: str) -> None:
+        """Stream an archived recording's event trajectory (ndjson) to a
+        local file. Same constant-memory and partial-file semantics as
+        ``download_archive_video``."""
+        r = self._rt._make_agents_request(
+            "GET", f"recordings/{_q(archive_id)}/trajectory", stream=True)
+        _stream_to_file(r, path)
+
 
 class AsyncRuntimeDisplayResource:
     """Async pixel-plane implementation — surfaced under ``client.runtime.desktop``."""
@@ -755,11 +885,14 @@ class AsyncRuntimeDisplayResource:
         _put(body, "coordinate_space", coordinate_space or None)
         return await self._j("POST", f"runtime/{runtime_id}/display/mouse/scroll", body)
 
-    async def type(self, runtime_id: str, text: str, delay_ms: int = 0,
-                   mode: str = "") -> Dict[str, Any]:
+    async def type(self, runtime_id: str, text: str = "", delay_ms: int = 0,
+                   mode: str = "", secret_ref: str = "") -> Dict[str, Any]:
         _validate_runtime_id(runtime_id)
+        if secret_ref and text:
+            raise ValueError("pass secret_ref instead of text, never both")
         body: Dict[str, Any] = {"text": text, "delay_ms": delay_ms}
         _put(body, "mode", mode or None)
+        _put(body, "secret_ref", secret_ref or None)
         return await self._j("POST", f"runtime/{runtime_id}/display/keyboard/type", body)
 
     async def press(self, runtime_id: str, key: str,
@@ -827,11 +960,14 @@ class AsyncRuntimeDisplayResource:
 
     async def act(self, runtime_id: str, actions: List[Dict[str, Any]],
                   settle_ms: int = 0, timeout_ms: int = 0,
-                  observe: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                  observe: Optional[Dict[str, Any]] = None,
+                  a11y: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """One agent step in one call: run ``actions`` in order, wait for
         the screen to settle, return the observation. ``actions`` are input
-        bodies; ``observe`` is a screenshot options dict. Returns
-        ``{settled, rev, screenshot}``."""
+        bodies — a type action may carry ``secret_ref`` instead of ``text``;
+        ``observe`` is a screenshot options dict; ``a11y`` is a tree options
+        dict fusing the semantic tree into the same round trip. Returns
+        ``{settled, rev, screenshot, a11y}``."""
         _validate_runtime_id(runtime_id)
         body: Dict[str, Any] = {"actions": actions}
         if settle_ms:
@@ -840,6 +976,8 @@ class AsyncRuntimeDisplayResource:
             body["timeout_ms"] = timeout_ms
         if observe:
             body["observe"] = observe
+        if a11y:
+            body["a11y"] = a11y
         return await self._j("POST", f"runtime/{runtime_id}/display/act", body)
 
     # -- geometry / windows / apps ------------------------------------------
@@ -1072,3 +1210,64 @@ class AsyncRuntimeDisplayResource:
             "GET",
             f"runtime/{runtime_id}/display/recordings/{_q(rec_id)}/trajectory")
         return r.content
+
+    async def recording_archive(self, runtime_id: str, rec_id: str) -> Dict[str, Any]:
+        """Copy the recording's artifacts into durable platform storage —
+        audit evidence that survives the runtime. Returns the archive
+        descriptor including ``archive_id``."""
+        _validate_runtime_id(runtime_id)
+        return await self._j("POST",
+                              f"runtime/{runtime_id}/display/recordings/{_q(rec_id)}/archive", {})
+
+    async def recording_archives(self) -> Dict[str, Any]:
+        """The account's recording archive inventory, newest first. Archives
+        outlive the runtimes that produced them."""
+        return await self._j("GET", "recordings")
+
+    async def archive_video(self, archive_id: str) -> bytes:
+        """An archived recording's MP4 bytes — retrievable after the runtime
+        is destroyed."""
+        r = await self._rt._make_agents_request("GET", f"recordings/{_q(archive_id)}/video")
+        return r.content
+
+    async def archive_trajectory(self, archive_id: str) -> bytes:
+        """An archived recording's event trajectory (ndjson) as bytes."""
+        r = await self._rt._make_agents_request("GET", f"recordings/{_q(archive_id)}/trajectory")
+        return r.content
+
+    async def download_recording_video(self, runtime_id: str, rec_id: str, path: str) -> None:
+        """Stream the recording's MP4 to a local file in constant memory.
+        Async twin of the sync resource's method — same semantics: prefer
+        this over the bytes-returning variant for anything but small clips;
+        a failed download removes the partial file."""
+        _validate_runtime_id(runtime_id)
+        r = await self._rt._make_agents_request(
+            "GET", f"runtime/{runtime_id}/display/recordings/{_q(rec_id)}/video",
+            stream=True)
+        await _astream_to_file(r, path)
+
+    async def download_recording_trajectory(self, runtime_id: str, rec_id: str, path: str) -> None:
+        """Stream the recording's event trajectory (ndjson) to a local file.
+        Same constant-memory and partial-file semantics as
+        ``download_recording_video``."""
+        _validate_runtime_id(runtime_id)
+        r = await self._rt._make_agents_request(
+            "GET", f"runtime/{runtime_id}/display/recordings/{_q(rec_id)}/trajectory",
+            stream=True)
+        await _astream_to_file(r, path)
+
+    async def download_archive_video(self, archive_id: str, path: str) -> None:
+        """Stream an archived recording's MP4 to a local file in constant
+        memory — retrievable after the runtime is destroyed. A failed
+        download removes the partial file."""
+        r = await self._rt._make_agents_request(
+            "GET", f"recordings/{_q(archive_id)}/video", stream=True)
+        await _astream_to_file(r, path)
+
+    async def download_archive_trajectory(self, archive_id: str, path: str) -> None:
+        """Stream an archived recording's event trajectory (ndjson) to a
+        local file. Same constant-memory and partial-file semantics as
+        ``download_archive_video``."""
+        r = await self._rt._make_agents_request(
+            "GET", f"recordings/{_q(archive_id)}/trajectory", stream=True)
+        await _astream_to_file(r, path)

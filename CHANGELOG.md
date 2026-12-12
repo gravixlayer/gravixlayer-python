@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- `display` streaming artifact downloads (sync + async): `download_recording_video` / `download_recording_trajectory` / `download_archive_video` / `download_archive_trajectory` write to a local file in constant memory — artifacts run to multiple gigabytes at the encoder's bitrate ceiling over the duration cap, so prefer these over the bytes-returning variants for anything but small clips. A failed download removes the partial file.
+- `display.type` (sync + async) accepts `secret_ref` — a runtime-attached secret typed without entering the caller's context; passing both text and secret_ref raises.
+- Recording archives: `recording_archive` copies a recording's artifacts into durable platform storage; `recording_archives` lists the account inventory; `archive_video` / `archive_trajectory` download artifacts after the runtime is destroyed — sync and async.
+- `display.act` (sync + async) accepts `a11y` — tree options fusing the semantic accessibility digest into the same round trip as the screenshot (`{settled, rev, screenshot, a11y}`); type actions document `secret_ref` resolution.
+- `gravixlayer.computer_use` — computer-use drivers adapting model-native tool schemas onto the display surface: `AnthropicComputerDriver` / `AsyncAnthropicComputerDriver` (computer tool contract) and `OpenAIComputerDriver` / `AsyncOpenAIComputerDriver` (computer-use-preview contract). Inputs carry `coordinate_space: "screenshot"` so the platform inverse-maps model coordinates; each step is one `act` round trip — inputs, settle, and the observation together.
+
 - `runtime.service(...)` / `web_url(...)`: `expires_in_seconds` now defaults to `None` — the service never expires unless a positive lifetime is passed. Explicit values are exact seconds, uncapped; pass `0` or omit for no expiry. `RuntimeWebService.expires_at` is `None` when the service never expires.
 
 ### Added
