@@ -153,6 +153,50 @@ class TestSyncRuntimeLifecycle:
         assert body["providers"] == ["provider-uuid-1"]
         assert body["network_policy_ids"] == ["policy-uuid-1", "policy-uuid-2"]
 
+    def test_create_without_placement_omits_both_keys(self, client, mock_api):
+        mock_api.post(f"{SB}").mock(
+            return_value=httpx.Response(200, json=make_runtime_response())
+        )
+        client.runtime.create(template="base-small")
+        import json
+        body = json.loads(mock_api.calls[-1].request.content)
+        # The client chose neither cloud nor region, so the body carries
+        # neither — placement resolves server-side to the platform default.
+        assert "region" not in body
+        assert "cloud" not in body
+
+    def test_client_region_flows_into_the_body(self, client, mock_api):
+        client.region = "eu-west-1"
+        mock_api.post(f"{SB}").mock(
+            return_value=httpx.Response(200, json=make_runtime_response())
+        )
+        client.runtime.create(template="base-small")
+        import json
+        body = json.loads(mock_api.calls[-1].request.content)
+        assert body["region"] == "eu-west-1"
+
+    def test_client_cloud_flows_into_the_body(self, client, mock_api):
+        # Cloud follows the identical contract: carried when chosen.
+        client.cloud = "aws"
+        mock_api.post(f"{SB}").mock(
+            return_value=httpx.Response(200, json=make_runtime_response())
+        )
+        client.runtime.create(template="base-small")
+        import json
+        body = json.loads(mock_api.calls[-1].request.content)
+        assert body["cloud"] == "aws"
+        assert "region" not in body
+
+    def test_call_cloud_overrides_the_client_default(self, client, mock_api):
+        client.cloud = "aws"
+        mock_api.post(f"{SB}").mock(
+            return_value=httpx.Response(200, json=make_runtime_response())
+        )
+        client.runtime.create(template="base-small", cloud="gcp")
+        import json
+        body = json.loads(mock_api.calls[-1].request.content)
+        assert body["cloud"] == "gcp"
+
     def test_create_agent_id_is_rejected_client_side(self, client, mock_api):
         # agent_id was removed from the create contract — the SDK fails
         # fast instead of shipping a field the API 400s on.

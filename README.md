@@ -25,8 +25,13 @@ print(result.text)
 sandbox.kill()
 ```
 
-Cloud and region default to `gravix` / `us-central-1`. Override with
-`GRAVIXLAYER_CLOUD` / `GRAVIXLAYER_REGION`, or pass them to the client.
+Placement is automatic — the client targets the platform endpoint and the
+platform places each runtime in the default region. Pin a region with
+`region=` or `GRAVIXLAYER_REGION`: the client then targets that region's
+endpoint, so transport and placement can never disagree. Wrong-region
+rejections surface verbatim — `error.region` and `error.api_base` ride the
+exception with the endpoint that owns the object; nothing is retried or
+re-sent.
 
 **Docs:** [docs.gravixlayer.ai](https://docs.gravixlayer.ai) ·
 **Examples:** [examples/](examples/)
@@ -39,8 +44,7 @@ from gravixlayer import GravixLayer
 client = GravixLayer(
     api_key="your-api-key",          # or GRAVIXLAYER_API_KEY
     base_url="https://api.gravixlayer.ai",
-    cloud="gravix",
-    region="us-central-1",
+    region="us-central-1",           # optional — pins that region
 )
 ```
 
@@ -49,7 +53,7 @@ client = GravixLayer(
 | `api_key` | `GRAVIXLAYER_API_KEY` | Required. |
 | `base_url` | `GRAVIXLAYER_BASE_URL`, then `https://api.gravixlayer.ai` | |
 | `cloud` | `GRAVIXLAYER_CLOUD`, then `gravix` | Runtimes and template builds. |
-| `region` | `GRAVIXLAYER_REGION`, then `us-central-1` | Runtimes and template builds. |
+| `region` | `GRAVIXLAYER_REGION`, then unset — automatic placement | Derives the region endpoint when set. |
 | `timeout` | `60` | Per request, in seconds. |
 | `max_retries` | `3` | Transient failures only. |
 
@@ -126,7 +130,7 @@ print(ssh.connect_cmd)
 ## Templates
 
 Build an image once so runtimes start with everything already installed.
-Placement follows the client (`gravix` / `us-central-1` unless you override it).
+Placement follows the client — automatic unless a region is pinned.
 
 ```python
 from gravixlayer import TemplateBuilder

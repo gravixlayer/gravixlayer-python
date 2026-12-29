@@ -45,7 +45,6 @@ from gravixlayer.types.runtime import (
     _validate_template_id,
 )
 
-
 # ===================================================================
 # Input Validation
 # ===================================================================
@@ -199,6 +198,7 @@ class TestRuntimeDataclass:
 
     def test_known_fields_constant(self):
         from gravixlayer.types.runtime import _RUNTIME_KNOWN_FIELDS
+
         assert isinstance(_RUNTIME_KNOWN_FIELDS, frozenset)
         assert "runtime_id" in _RUNTIME_KNOWN_FIELDS
         assert "status" in _RUNTIME_KNOWN_FIELDS
@@ -216,8 +216,12 @@ class TestRuntimeDataclass:
 
     def test_show_info_prints(self, capsys):
         rt = Runtime(
-            runtime_id="uuid-8", status="running", template="test-tmpl",
-            cpu_count=2, memory_mb=512, started_at="2025-01-01T00:00:00Z",
+            runtime_id="uuid-8",
+            status="running",
+            template="test-tmpl",
+            cpu_count=2,
+            memory_mb=512,
+            started_at="2025-01-01T00:00:00Z",
             timeout_at=None,
         )
         rt.show_info()
@@ -309,9 +313,7 @@ class TestRuntimeInstanceMethods:
     def test_file_write_delegates(self):
         rt, mock_client = self._make_runtime_with_client()
         rt.file.write("/tmp/test.py", "print('hello')")
-        mock_client.runtime.file.write.assert_called_once_with(
-            rt.runtime_id, "/tmp/test.py", "print('hello')"
-        )
+        mock_client.runtime.file.write.assert_called_once_with(rt.runtime_id, "/tmp/test.py", "print('hello')")
 
     def test_file_read_delegates(self):
         rt, mock_client = self._make_runtime_with_client()
@@ -364,8 +366,7 @@ class TestRuntimeInstanceMethods:
     def test_enable_ssh_delegates(self):
         rt, mock_client = self._make_runtime_with_client()
         mock_client.runtime.enable_ssh.return_value = SSHInfo(
-            runtime_id=rt.runtime_id, enabled=True, port=22, username="user",
-            connect_cmd="ssh user@host"
+            runtime_id=rt.runtime_id, enabled=True, port=22, username="user", connect_cmd="ssh user@host"
         )
         info = rt.enable_ssh()
         assert info.enabled is True
@@ -441,10 +442,52 @@ class TestRuntimeInstanceMethods:
                 runtime_id="uuid-d", status="running", cloud="gravix", region="us-central-1"
             )
             rt = Runtime.create(api_key="k")
-        client_cls.assert_called_once_with(
-            api_key="k", base_url=None, cloud="gravix", region="us-central-1"
-        )
+        # Placement-less construction: neither dimension is passed, so the
+        # client keeps the well-known endpoint, creates carry neither key,
+        # and the server resolves the placement default.
+        client_cls.assert_called_once_with(api_key="k", base_url=None, cloud=None, region=None)
         assert (rt.cloud, rt.region) == ("gravix", "us-central-1")
+
+    def test_create_regionless_hits_the_well_known_endpoint_without_region(self):
+        import json as jsonlib
+
+        import respx
+        import httpx
+        from tests.utils import make_runtime_response
+
+        with respx.mock(assert_all_called=True) as router:
+            route = router.post("https://api.gravixlayer.ai/v1/agents/runtime").mock(
+                return_value=httpx.Response(200, json=make_runtime_response())
+            )
+            rt = Runtime.create(api_key="k", wait=False)
+        assert route.called, "the regionless create must hit the well-known endpoint"
+        body = jsonlib.loads(route.calls[0].request.content)
+        assert "region" not in body, body
+        assert rt.runtime_id
+
+    def test_create_with_region_hits_the_derived_endpoint_and_carries_region(self):
+        import json as jsonlib
+
+        import respx
+        import httpx
+        from tests.utils import make_runtime_response
+
+        with respx.mock(assert_all_called=True) as router:
+            route = router.post("https://api.eu-west-1.gravixlayer.ai/v1/agents/runtime").mock(
+                return_value=httpx.Response(200, json=make_runtime_response())
+            )
+            Runtime.create(api_key="k", region="eu-west-1", wait=False)
+        assert route.called, "the regional create must hit the derived endpoint"
+        body = jsonlib.loads(route.calls[0].request.content)
+        assert body.get("region") == "eu-west-1", body
+
+    def test_create_passes_a_supplied_region_through(self):
+        with patch("gravixlayer.client.GravixLayer") as client_cls:
+            client_cls.return_value.runtime.create.return_value = Runtime(
+                runtime_id="uuid-e", status="running", cloud="gravix", region="eu-west-1"
+            )
+            Runtime.create(api_key="k", region="eu-west-1")
+        client_cls.assert_called_once_with(api_key="k", base_url=None, cloud=None, region="eu-west-1")
 
     def test_create_context_delegates(self):
         rt, mock_client = self._make_runtime_with_client()
@@ -452,9 +495,7 @@ class TestRuntimeInstanceMethods:
             context_id="ctx-1", language="python", cwd="/workspace"
         )
         ctx = rt.create_context(language="javascript", cwd="/app")
-        mock_client.runtime.create_context.assert_called_once_with(
-            rt.runtime_id, language="javascript", cwd="/app"
-        )
+        mock_client.runtime.create_context.assert_called_once_with(rt.runtime_id, language="javascript", cwd="/app")
         assert ctx.context_id == "ctx-1"
 
     def test_get_and_delete_context_delegate(self):
@@ -494,8 +535,11 @@ class TestExecution:
 
     def test_command_execution_properties(self):
         cmd_resp = CommandRunResponse(
-            stdout="hello\nworld", stderr="warn", exit_code=0,
-            duration_ms=150, success=True,
+            stdout="hello\nworld",
+            stderr="warn",
+            exit_code=0,
+            duration_ms=150,
+            success=True,
         )
         ex = Execution(cmd_resp)
         assert ex.text == "hello\nworld"
@@ -509,8 +553,7 @@ class TestExecution:
 
     def test_failed_command(self):
         cmd_resp = CommandRunResponse(
-            stdout="", stderr="error: not found", exit_code=1,
-            duration_ms=5, success=False, error="command not found"
+            stdout="", stderr="error: not found", exit_code=1, duration_ms=5, success=False, error="command not found"
         )
         ex = Execution(cmd_resp)
         assert ex.success is False
@@ -539,8 +582,11 @@ class TestExecution:
 
     def test_logs_dict_for_command(self):
         cmd_resp = CommandRunResponse(
-            stdout="line1\nline2", stderr="err", exit_code=0,
-            duration_ms=10, success=True,
+            stdout="line1\nline2",
+            stderr="err",
+            exit_code=0,
+            duration_ms=10,
+            success=True,
         )
         ex = Execution(cmd_resp)
         logs = ex.logs
@@ -663,9 +709,9 @@ class TestCommandRunResponse:
         assert info.exit_code is None
         assert info.args == []
         assert info.timed_out is False
-        execution = Execution(CommandRunResponse(
-            stdout="", stderr="", exit_code=124, duration_ms=1, success=False, timed_out=True
-        ))
+        execution = Execution(
+            CommandRunResponse(stdout="", stderr="", exit_code=124, duration_ms=1, success=False, timed_out=True)
+        )
         assert execution.timed_out is True
 
 
@@ -692,16 +738,18 @@ class TestSupportingTypes:
         assert r.message == "Timeout updated"
 
     def test_runtime_web_service(self):
-        h = RuntimeWebService.from_api({
-            "runtime_id": "uuid-1",
-            "port": 8080,
-            "url": "https://8080-uuid.service.gravixlayer.ai",
-            "web_url": "https://8080-uuid.service.gravixlayer.ai",
-            "browser_url": "https://8080-uuid.service.gravixlayer.ai/",
-            "service_url": "https://8080-uuid.service.gravixlayer.ai/",
-            "expires_at": "2026-07-18T12:00:00Z",
-            "is_public": False,
-        })
+        h = RuntimeWebService.from_api(
+            {
+                "runtime_id": "uuid-1",
+                "port": 8080,
+                "url": "https://8080-uuid.service.gravixlayer.ai",
+                "web_url": "https://8080-uuid.service.gravixlayer.ai",
+                "browser_url": "https://8080-uuid.service.gravixlayer.ai/",
+                "service_url": "https://8080-uuid.service.gravixlayer.ai/",
+                "expires_at": "2026-07-18T12:00:00Z",
+                "is_public": False,
+            }
+        )
         assert h.url.startswith("https://")
         assert h.port == 8080
 
@@ -711,9 +759,13 @@ class TestSupportingTypes:
 
     def test_ssh_info(self):
         info = SSHInfo(
-            runtime_id="uuid-1", enabled=True, port=22,
-            username="user", connect_cmd="ssh user@host",
-            private_key="key-data", public_key="pub-data",
+            runtime_id="uuid-1",
+            enabled=True,
+            port=22,
+            username="user",
+            connect_cmd="ssh user@host",
+            private_key="key-data",
+            public_key="pub-data",
         )
         assert info.private_key == "key-data"
 
@@ -772,15 +824,22 @@ class TestSupportingTypes:
 
     def test_template(self):
         t = Template(
-            id="tmpl-1", name="python-v1", description="Python template",
-            vcpu_count=2, memory_mb=512, disk_size_mb=4096,
-            visibility="public", created_at="2025-01-01", updated_at="2025-01-01",
+            id="tmpl-1",
+            name="python-v1",
+            description="Python template",
+            vcpu_count=2,
+            memory_mb=512,
+            disk_size_mb=4096,
+            visibility="public",
+            created_at="2025-01-01",
+            updated_at="2025-01-01",
         )
         assert t.name == "python-v1"
 
     def test_template_list(self):
         tl = TemplateList(templates=[], limit=100, offset=0)
         assert tl.limit == 100
+
 
 class TestRuntimeBrowserBoundWaveMethods:
     """Bound browser handle delegates the wave surfaces — the ergonomic
@@ -797,17 +856,28 @@ class TestRuntimeBrowserBoundWaveMethods:
         fields = [{"target": {"by": "css", "value": "#e"}, "text": "ops@example.com"}]
         rt.browser.fill_form("b1", fields, idempotency_key="form-1", wait=False)
         mc.runtime.browser.fill_form.assert_called_once_with(
-            rt.runtime_id, "b1", fields,
-            target_id="", settle=True, settle_timeout_ms=0, target_timeout_ms=0,
-            idempotency_key="form-1", wait=False,
+            rt.runtime_id,
+            "b1",
+            fields,
+            target_id="",
+            settle=True,
+            settle_timeout_ms=0,
+            target_timeout_ms=0,
+            idempotency_key="form-1",
+            wait=False,
         )
 
     def test_fetch_delegates(self):
         rt, mc = self._make()
         rt.browser.fetch("b1", "https://example.com/api", max_bytes=1000, disable_cache=True)
         mc.runtime.browser.fetch.assert_called_once_with(
-            rt.runtime_id, "b1", "https://example.com/api",
-            target_id="", timeout_ms=0, max_bytes=1000, disable_cache=True,
+            rt.runtime_id,
+            "b1",
+            "https://example.com/api",
+            target_id="",
+            timeout_ms=0,
+            max_bytes=1000,
+            disable_cache=True,
         )
 
     def test_pause_rules_delegates(self):
@@ -819,32 +889,27 @@ class TestRuntimeBrowserBoundWaveMethods:
     def test_captcha_solve_delegates(self):
         rt, mc = self._make()
         rt.browser.captcha_solve("b1", "tok-1", target_id="t1")
-        mc.runtime.browser.captcha_solve.assert_called_once_with(
-            rt.runtime_id, "b1", "tok-1", target_id="t1")
+        mc.runtime.browser.captcha_solve.assert_called_once_with(rt.runtime_id, "b1", "tok-1", target_id="t1")
 
     def test_wait_control_delegates(self):
         rt, mc = self._make()
         rt.browser.wait_control("b1", "shared", timeout_ms=60_000)
-        mc.runtime.browser.wait_control.assert_called_once_with(
-            rt.runtime_id, "b1", "shared", timeout_ms=60_000)
+        mc.runtime.browser.wait_control.assert_called_once_with(rt.runtime_id, "b1", "shared", timeout_ms=60_000)
 
     def test_action_status_delegates(self):
         rt, mc = self._make()
         rt.browser.action_status("b1", "op-1", wait_ms=5000)
-        mc.runtime.browser.action_status.assert_called_once_with(
-            rt.runtime_id, "b1", "op-1", wait_ms=5000)
+        mc.runtime.browser.action_status.assert_called_once_with(rt.runtime_id, "b1", "op-1", wait_ms=5000)
 
     def test_action_cancel_delegates(self):
         rt, mc = self._make()
         rt.browser.action_cancel("b1", "op-1", grace_ms=2000)
-        mc.runtime.browser.action_cancel.assert_called_once_with(
-            rt.runtime_id, "b1", "op-1", grace_ms=2000)
+        mc.runtime.browser.action_cancel.assert_called_once_with(rt.runtime_id, "b1", "op-1", grace_ms=2000)
 
     def test_bidi_endpoint_delegates(self):
         rt, mc = self._make()
         rt.browser.bidi_endpoint("b1", port=9222)
-        mc.runtime.browser.bidi_endpoint.assert_called_once_with(
-            rt.runtime_id, "b1", port=9222, token="")
+        mc.runtime.browser.bidi_endpoint.assert_called_once_with(rt.runtime_id, "b1", port=9222, token="")
 
     def test_bidi_endpoint_stop_delegates(self):
         rt, mc = self._make()
@@ -854,19 +919,33 @@ class TestRuntimeBrowserBoundWaveMethods:
     def test_open_forwards_hardening_and_persona_options(self):
         rt, mc = self._make()
         rt.browser.open(
-            url="https://example.com", stealth=True,
-            allowed_domains="example.com", metadata={"team": "qa"},
-            persona="seed-1", block_resources=["image"],
-            sign_agent_url="https://keys.example.com", sign_key_seed="seed",
-            captcha_policy="handoff", ignore_cert_errors=True,
+            url="https://example.com",
+            stealth=True,
+            allowed_domains="example.com",
+            metadata={"team": "qa"},
+            persona="seed-1",
+            block_resources=["image"],
+            sign_agent_url="https://keys.example.com",
+            sign_key_seed="seed",
+            captcha_policy="handoff",
+            ignore_cert_errors=True,
         )
         mc.runtime.browser.open.assert_called_once_with(
             rt.runtime_id,
-            engine="chromium", headless=False, profile_dir="", args=None,
-            url="https://example.com", captcha_policy="handoff", fingerprint=None,
-            block_resources=["image"], sign_agent_url="https://keys.example.com",
-            sign_key_seed="seed", persona="seed-1", captcha_solver=None,
-            stealth=True, allowed_domains="example.com", ignore_cert_errors=True,
+            engine="chromium",
+            headless=False,
+            profile_dir="",
+            args=None,
+            url="https://example.com",
+            captcha_policy="handoff",
+            fingerprint=None,
+            block_resources=["image"],
+            sign_agent_url="https://keys.example.com",
+            sign_key_seed="seed",
+            persona="seed-1",
+            captcha_solver=None,
+            stealth=True,
+            allowed_domains="example.com",
+            ignore_cert_errors=True,
             metadata={"team": "qa"},
         )
-

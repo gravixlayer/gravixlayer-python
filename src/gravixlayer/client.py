@@ -21,6 +21,7 @@ from ._request_utils import (
     next_retry_delay,
     prepare_request_kwargs,
     response_text,
+    resolve_endpoint,
     split_authorization,
 )
 from .resources.runtime import RuntimeResource
@@ -48,8 +49,13 @@ class GravixLayer:
     Args:
         api_key: API key for authentication (or GRAVIXLAYER_API_KEY env var)
         base_url: Base URL for the API (or GRAVIXLAYER_BASE_URL env var, default: "https://api.gravixlayer.ai")
-        cloud: Default cloud for runtime/template operations (default: "gravix")
-        region: Default region for runtime/template operations (default: "us-central-1")
+        cloud: Cloud for runtime/template placement. Carried into create bodies
+            when supplied; omitted otherwise, and the server resolves the
+            platform default — same contract as region.
+        region: Region for placement and routing. Supplied, the endpoint derives
+            from it (`https://api.<region>.gravixlayer.ai`) and creates carry it.
+            Omitted, the client keeps the well-known endpoint, sends no region,
+            and the server resolves the platform default.
         timeout: Request timeout in seconds (default: 60.0)
         max_retries: Maximum retry attempts for transient failures (default: 3)
         headers: Additional HTTP headers to include in requests
@@ -64,7 +70,8 @@ class GravixLayer:
 
     Example:
         >>> from gravixlayer import GravixLayer
-        >>> client = GravixLayer()  # defaults to cloud="gravix", region="us-central-1"
+        >>> client = GravixLayer()  # platform-default placement, well-known endpoint
+        >>> eu = GravixLayer(region="eu-west-1")  # endpoint and placement both eu-west-1
         >>> sandbox = client.runtime.create()  # defaults to template="base-small"
     """
 
@@ -86,14 +93,25 @@ class GravixLayer:
                 "API key must be provided via 'api_key' argument or GRAVIXLAYER_API_KEY environment variable"
             )
 
-        raw_url = base_url or os.environ.get("GRAVIXLAYER_BASE_URL", "https://api.gravixlayer.ai")
+        # Cloud follows the region contract exactly: carried when the
+        # caller chose one, omitted otherwise — the server resolves the
+        # platform default placement (empty cloud means the platform's own
+        # cloud today) in exactly one place, never client-side.
+        self.cloud = (cloud or os.environ.get("GRAVIXLAYER_CLOUD", "")).strip()
+        # Region is a routing decision, not a label. When one is supplied —
+        # argument or environment — the endpoint derives from it, so the
+        # transport and the placement can never disagree. When none is
+        # supplied the client keeps the well-known endpoint and sends no
+        # region at all: the server resolves the platform default, which
+        # lives in exactly one place and can never drift client-side.
+        self.region = (region or os.environ.get("GRAVIXLAYER_REGION", "")).strip()
+
+        explicit_url = base_url or os.environ.get("GRAVIXLAYER_BASE_URL")
+        raw_url = resolve_endpoint(self.region, explicit_url)
         self.base_url = raw_url.rstrip("/")
 
         if not (self.base_url.startswith("http://") or self.base_url.startswith("https://")):
             raise ValueError("Base URL must start with http:// or https://")
-
-        self.cloud = cloud or os.environ.get("GRAVIXLAYER_CLOUD", "gravix")
-        self.region = region or os.environ.get("GRAVIXLAYER_REGION", "us-central-1")
         self.timeout = timeout
         self.max_retries = max_retries
         self._retry_attempts = range(self.max_retries + 1)

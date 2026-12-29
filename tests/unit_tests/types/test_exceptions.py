@@ -1,5 +1,7 @@
 """Error envelope formatting and exception mapping."""
 
+import json
+
 from datetime import datetime, timedelta, timezone
 
 from email.utils import format_datetime
@@ -150,3 +152,27 @@ class TestErrorFromResponse:
         err = error_from_response(399, "weird")
         assert type(err) is GravixLayerError
         assert str(err) == "weird"
+
+
+def test_wrong_region_error_exposes_region_and_api_base():
+    body = json.dumps({
+        "code": "region_mismatch",
+        "message": "object belongs to another region",
+        "region": "eu-west-1",
+        "api_base": "https://api.eu-west-1.gravixlayer.ai",
+    })
+    err = error_from_response(421, body)
+    assert err.status == 421
+    assert err.code == "region_mismatch"
+    assert err.region == "eu-west-1"
+    assert err.api_base == "https://api.eu-west-1.gravixlayer.ai"
+
+
+def test_plain_errors_carry_neither_region_field():
+    err = error_from_response(404, json.dumps({"message": "not found"}))
+    assert err.region is None
+    assert err.api_base is None
+    # A non-dict body can never leak the fields either.
+    err = error_from_response(502, "bad gateway")
+    assert err.region is None
+    assert err.api_base is None

@@ -19,6 +19,7 @@ from .._request_utils import (
     can_retry,
     next_retry_delay,
     prepare_request_kwargs,
+    resolve_endpoint,
     split_authorization,
 )
 from ..types.exceptions import (
@@ -35,6 +36,7 @@ from ..resources.async_network_policies import AsyncNetworkPolicies
 from ..resources.async_domains import AsyncDomains
 from ..resources.async_storage import AsyncStorage
 from .. import telemetry
+
 
 class AsyncGravixLayer:
     """Async client for GravixLayer.
@@ -53,7 +55,7 @@ class AsyncGravixLayer:
     serializing on one. Pass ``http2=False`` for a plain HTTP/1.1 pool.
 
     Example:
-        >>> async with AsyncGravixLayer() as client:  # defaults to cloud="gravix", region="us-central-1"
+        >>> async with AsyncGravixLayer() as client:  # well-known endpoint; server-resolved placement
         ...     sandbox = await client.runtime.create()  # defaults to template="base-small"
         ...     result = await client.runtime.run_code(sandbox.runtime_id, "print('hello')")
     """
@@ -73,14 +75,20 @@ class AsyncGravixLayer:
         if not self.api_key:
             raise ValueError("API key must be provided via argument or GRAVIXLAYER_API_KEY environment variable")
 
-        raw_url = base_url or os.environ.get("GRAVIXLAYER_BASE_URL", "https://api.gravixlayer.ai")
+        # Cloud follows the region contract exactly: carried when the
+        # caller chose one, omitted otherwise — the server resolves the
+        # platform default placement in exactly one place, never client-side.
+        self.cloud = (cloud or os.environ.get("GRAVIXLAYER_CLOUD", "")).strip()
+        # Region is a routing decision, not a label — supplied, the endpoint
+        # derives from it; omitted, creates carry no region and the server
+        # resolves the platform default. See resolve_endpoint.
+        self.region = (region or os.environ.get("GRAVIXLAYER_REGION", "")).strip()
+
+        raw_url = resolve_endpoint(self.region, base_url or os.environ.get("GRAVIXLAYER_BASE_URL"))
         self.base_url = raw_url.rstrip("/")
 
         if not (self.base_url.startswith("http://") or self.base_url.startswith("https://")):
             raise ValueError("Base URL must start with http:// or https://")
-
-        self.cloud = cloud or os.environ.get("GRAVIXLAYER_CLOUD", "gravix")
-        self.region = region or os.environ.get("GRAVIXLAYER_REGION", "us-central-1")
         self.timeout = timeout
         self.max_retries = max_retries
         self._retry_attempts = range(self.max_retries + 1)
@@ -113,9 +121,7 @@ class AsyncGravixLayer:
         # When a proxy is set in the environment the client builds its own
         # transports so proxy mounts still apply — lanes connect directly.
         if http2 and not env_proxy_configured():
-            self._transport: httpx.AsyncBaseTransport = AsyncLanesTransport(
-                fallback_limits=HTTP_LIMITS
-            )
+            self._transport: httpx.AsyncBaseTransport = AsyncLanesTransport(fallback_limits=HTTP_LIMITS)
             self._http_client = httpx.AsyncClient(
                 timeout=self.timeout,
                 headers={
@@ -214,9 +220,7 @@ class AsyncGravixLayer:
             # Fill the lane pool, then drive one request per lane so every
             # connection's handshake finishes before real traffic arrives.
             self._transport.ensure_pool(httpx.URL(url))
-            responses = await asyncio.gather(
-                *(self._http_client.get(url) for _ in range(H2_LANES))
-            )
+            responses = await asyncio.gather(*(self._http_client.get(url) for _ in range(H2_LANES)))
             for resp in responses:
                 if not resp.is_success:
                     raise error_from_response(resp.status_code, resp.text, resp.headers)
@@ -263,9 +267,7 @@ class AsyncGravixLayer:
                 span.set_attribute("http.response.status_code", resp.status_code)
             return resp
 
-    async def _send_with_retries(
-        self, method: str, url: str, stream: bool, kwargs: Dict[str, Any]
-    ) -> httpx.Response:
+    async def _send_with_retries(self, method: str, url: str, stream: bool, kwargs: Dict[str, Any]) -> httpx.Response:
         last_exc: Optional[Exception] = None
         logger_warning = self._logger.warning
         sleep = asyncio.sleep

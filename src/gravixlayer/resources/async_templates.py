@@ -118,8 +118,9 @@ class AsyncTemplates:
                      the BuildTemplateRequest schema.
             cloud: Cloud to build in. Defaults to the client's cloud
                    (``gravix``, or ``GRAVIXLAYER_CLOUD``).
-            region: Region to build in. Defaults to the client's region
-                    (``us-central-1``, or ``GRAVIXLAYER_REGION``).
+            region: Region to build in. Defaults to the client's region when
+                    one is configured; otherwise the server resolves the
+                    placement default.
 
         Returns:
             TemplateBuildResponse with build_id for status polling.
@@ -145,9 +146,7 @@ class AsyncTemplates:
         Returns:
             TemplateBuildResponse with the new build_id for status polling.
         """
-        response = await self._make_agents_request(
-            "POST", f"template/builds/{build_id}/retry"
-        )
+        response = await self._make_agents_request("POST", f"template/builds/{build_id}/retry")
         return _parse_build_response(response.json())
 
     async def get_build_status(self, build_id: str) -> TemplateBuildStatus:
@@ -159,14 +158,10 @@ class AsyncTemplates:
         Returns:
             TemplateBuildStatus with current phase and progress.
         """
-        response = await self._make_agents_request(
-            "GET", f"template/builds/{build_id}/status"
-        )
+        response = await self._make_agents_request("GET", f"template/builds/{build_id}/status")
         return _parse_build_status(response.json())
 
-    async def stream_build_events(
-        self, build_id: str, after_seq: int = 0
-    ) -> AsyncIterator[TemplateBuildEvent]:
+    async def stream_build_events(self, build_id: str, after_seq: int = 0) -> AsyncIterator[TemplateBuildEvent]:
         """Stream a build's durable event log as server-sent events.
 
         The stream replays stored events (``seq > after_seq``), then follows
@@ -248,10 +243,12 @@ class AsyncTemplates:
         )
 
         if on_status:
-            on_status(BuildLogEntry(
-                level="info",
-                message=f"Build started: {build_response.message}",
-            ))
+            on_status(
+                BuildLogEntry(
+                    level="info",
+                    message=f"Build started: {build_response.message}",
+                )
+            )
 
         deadline = _time.monotonic() + timeout_secs
         last_phase_raw = ""
@@ -274,9 +271,7 @@ class AsyncTemplates:
                     final = await self.get_build_status(build_id)
                 except Exception:
                     final = None
-                raise AsyncTemplateBuildTimeoutError(
-                    build_id, timeout_secs, status=final
-                )
+                raise AsyncTemplateBuildTimeoutError(build_id, timeout_secs, status=final)
 
             status = await self.get_build_status(build_id)
 
@@ -289,10 +284,12 @@ class AsyncTemplates:
                     status.progress_percent,
                 )
                 if on_status:
-                    on_status(BuildLogEntry(
-                        level="info",
-                        message=f"Phase: {status.phase} ({status.progress_percent}%)",
-                    ))
+                    on_status(
+                        BuildLogEntry(
+                            level="info",
+                            message=f"Phase: {status.phase} ({status.progress_percent}%)",
+                        )
+                    )
 
             if status.is_terminal:
                 elapsed_s = _time.monotonic() - phase_start
@@ -310,29 +307,29 @@ class AsyncTemplates:
                     else:
                         logger.info("Build %s completed successfully", build_id)
                         if on_status:
-                            on_status(BuildLogEntry(
-                                level="info",
-                                message="Build completed successfully",
-                            ))
+                            on_status(
+                                BuildLogEntry(
+                                    level="info",
+                                    message="Build completed successfully",
+                                )
+                            )
                     return status
 
                 error_msg = status.error or "Unknown build failure"
                 if spinner:
                     spinner.stop()
-                    sys.stderr.write(
-                        f"\r  FAILED: {error_msg} ({fmt_duration(total_s)})\n"
-                    )
+                    sys.stderr.write(f"\r  FAILED: {error_msg} ({fmt_duration(total_s)})\n")
                     sys.stderr.flush()
                 else:
                     logger.error("Build %s failed: %s", build_id, error_msg)
                     if on_status:
-                        on_status(BuildLogEntry(
-                            level="error",
-                            message=f"Build failed: {error_msg}",
-                        ))
-                raise AsyncTemplateBuildError(
-                    build_id, error_msg, status=status
-                )
+                        on_status(
+                            BuildLogEntry(
+                                level="error",
+                                message=f"Build failed: {error_msg}",
+                            )
+                        )
+                raise AsyncTemplateBuildError(build_id, error_msg, status=status)
 
             current_display = next_display_stage(last_display_label, status.phase)
             if current_display is not None:
@@ -417,9 +414,7 @@ class AsyncTemplates:
         Returns:
             TemplateSnapshot with snapshot metadata.
         """
-        response = await self._make_agents_request(
-            "GET", f"template/{template_id}/snapshot"
-        )
+        response = await self._make_agents_request("GET", f"template/{template_id}/snapshot")
         return _parse_snapshot(response.json())
 
     async def delete(self, template_id: str) -> TemplateDeleteResponse:

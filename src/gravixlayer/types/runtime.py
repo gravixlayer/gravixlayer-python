@@ -182,8 +182,8 @@ class Runtime:
     def create(
         cls,
         template: str = "base-small",
-        cloud: str = "gravix",
-        region: str = "us-central-1",
+        cloud: Optional[str] = None,
+        region: Optional[str] = None,
         timeout: Optional[int] = None,
         metadata: Optional[Dict[str, Any]] = None,
         internet_access: Optional[bool] = None,
@@ -205,8 +205,11 @@ class Runtime:
 
         Args:
             template: Template to use (default: "base-small")
-            cloud: Cloud (default: "gravix")
-            region: Region to deploy in (default: "us-central-1")
+            cloud: Cloud for placement. Omitted, the create carries none and
+                the server resolves the platform default — same contract as region
+            region: Region to deploy in. Omitted, the client keeps the well-known
+                endpoint and the server resolves the placement default; supplied,
+                the endpoint derives from it (``https://api.<region>.gravixlayer.ai``)
             timeout: Timeout in seconds (default: None = no timeout). Pass 0 to explicitly disable timeout.
             timeout_seconds: Same lifetime in seconds. Use this or ``timeout``.
             metadata: Optional metadata tags
@@ -2822,9 +2825,7 @@ class RuntimeBrowserBound:
         rid, client = self._rc()
         return client.runtime.browser.download_delete(rid, browser_id, download_id, delete_file=delete_file)
 
-    def recording_start(
-        self, browser_id: str, target_id: str, fps: int = 0, quality: int = 0, format: str = ""
-    ) -> Any:
+    def recording_start(self, browser_id: str, target_id: str, fps: int = 0, quality: int = 0, format: str = "") -> Any:
         rid, client = self._rc()
         return client.runtime.browser.recording_start(
             rid, browser_id, target_id, fps=fps, quality=quality, format=format
@@ -3173,9 +3174,13 @@ class RuntimeDesktopBound:
         rid, client = self._rc()
         return client.runtime.desktop.apps(rid)
 
-    def launch_app(self, app: str, uri: str = "", wait_window: bool = False, timeout_ms: int = 0, user: Optional[str] = None) -> Any:
+    def launch_app(
+        self, app: str, uri: str = "", wait_window: bool = False, timeout_ms: int = 0, user: Optional[str] = None
+    ) -> Any:
         rid, client = self._rc()
-        return client.runtime.desktop.launch_app(rid, app, uri=uri, wait_window=wait_window, timeout_ms=timeout_ms, user=user)
+        return client.runtime.desktop.launch_app(
+            rid, app, uri=uri, wait_window=wait_window, timeout_ms=timeout_ms, user=user
+        )
 
     def open(self, target: str, wait_window: bool = False, timeout_ms: int = 0, user: Optional[str] = None) -> Any:
         rid, client = self._rc()

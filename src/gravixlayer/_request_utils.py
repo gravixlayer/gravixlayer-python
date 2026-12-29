@@ -1,3 +1,4 @@
+import re
 from types import MappingProxyType
 from typing import Any, Callable, Dict, Generator, Optional, Tuple
 
@@ -148,3 +149,32 @@ def next_retry_delay(
 
 def can_retry(attempt: int, max_retries: int) -> bool:
     return attempt < max_retries
+
+
+# Region names are lowercase hyphenated segments in every cloud naming
+# scheme the platform uses; the shape is enforced only on the derivation
+# path, where the name interpolates into the endpoint authority and must
+# never carry URL-significant bytes. Custom deployments with an explicit
+# base_url bypass derivation entirely — their operator-defined region
+# names pass through into create bodies untouched.
+REGION_SHAPE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
+
+WELL_KNOWN_ENDPOINT = "https://api.gravixlayer.ai"
+
+
+def resolve_endpoint(region, explicit_url):
+    """The SDK endpoint contract: explicit base_url wins; a supplied region
+    derives `https://api.<region>.gravixlayer.ai` so transport and placement
+    can never disagree; otherwise the well-known endpoint, whose creates
+    carry no region and let the server resolve the platform default — the
+    default lives in exactly one place, never client-side."""
+    if explicit_url:
+        return explicit_url
+    if region:
+        if not REGION_SHAPE.match(region):
+            raise ValueError(
+                "region must be a lowercase region name such as 'us-central-1' — "
+                "it interpolates into the endpoint authority"
+            )
+        return f"https://api.{region}.gravixlayer.ai"
+    return WELL_KNOWN_ENDPOINT

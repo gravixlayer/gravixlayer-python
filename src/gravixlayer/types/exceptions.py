@@ -126,6 +126,19 @@ class GravixLayerError(Exception):
         self.code = code if code is not None else error_code(body)
         self.request_id = _request_id(self.headers)
 
+    @property
+    def region(self) -> Optional[str]:
+        """The owning region when the server names one — the `region` field
+        of the error envelope, present on wrong-region rejections so the
+        caller sees exactly which region to configure. None otherwise."""
+        return _string_field(self.body.get("region")) if isinstance(self.body, dict) else None
+
+    @property
+    def api_base(self) -> Optional[str]:
+        """The endpoint that serves the object — the `api_base` field of the
+        error envelope on wrong-region rejections. None otherwise."""
+        return _string_field(self.body.get("api_base")) if isinstance(self.body, dict) else None
+
 
 class GravixLayerAuthenticationError(GravixLayerError):
     pass

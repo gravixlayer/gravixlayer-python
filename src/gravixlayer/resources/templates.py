@@ -44,22 +44,22 @@ def _attach_placement(
 ) -> Dict[str, Any]:
     """Fill cloud/region from the client unless the payload already has them.
 
-    Same contract as runtime create: ``GravixLayer()`` builds in gravix/us-central-1.
-    A copy is returned so a caller-owned dict is not mutated.
+    Same contract as runtime create: either dimension is carried only when
+    the payload, the caller, or the client chose it — unset, the server
+    resolves the platform default placement. A copy is returned so a
+    caller-owned dict is not mutated.
     """
     out = dict(payload)
     resolved_cloud = str(out.get("cloud") or cloud or getattr(client, "cloud", "") or "").strip()
     resolved_region = str(out.get("region") or region or getattr(client, "region", "") or "").strip()
-    if not resolved_cloud:
-        raise ValueError(
-            "cloud is required. Pass it to build() or set cloud on the GravixLayer client."
-        )
-    if not resolved_region:
-        raise ValueError(
-            "region is required. Pass it to build() or set region on the GravixLayer client."
-        )
-    out["cloud"] = resolved_cloud
-    out["region"] = resolved_region
+    if resolved_cloud:
+        out["cloud"] = resolved_cloud
+    else:
+        out.pop("cloud", None)
+    if resolved_region:
+        out["region"] = resolved_region
+    else:
+        out.pop("region", None)
     return out
 
 
@@ -146,8 +146,9 @@ class Templates:
                      the BuildTemplateRequest schema.
             cloud: Cloud to build in. Defaults to the client's cloud
                    (``gravix``, or ``GRAVIXLAYER_CLOUD``).
-            region: Region to build in. Defaults to the client's region
-                    (``us-central-1``, or ``GRAVIXLAYER_REGION``).
+            region: Region to build in. Defaults to the client's region when
+                    one is configured; otherwise the server resolves the
+                    placement default.
 
         Returns:
             TemplateBuildResponse with build_id for status polling.
@@ -173,9 +174,7 @@ class Templates:
         Returns:
             TemplateBuildResponse with the new build_id for status polling.
         """
-        response = self._make_agents_request(
-            "POST", f"template/builds/{build_id}/retry"
-        )
+        response = self._make_agents_request("POST", f"template/builds/{build_id}/retry")
         return _parse_build_response(response.json())
 
     def get_build_status(self, build_id: str) -> TemplateBuildStatus:
@@ -187,14 +186,10 @@ class Templates:
         Returns:
             TemplateBuildStatus with current phase and progress.
         """
-        response = self._make_agents_request(
-            "GET", f"template/builds/{build_id}/status"
-        )
+        response = self._make_agents_request("GET", f"template/builds/{build_id}/status")
         return _parse_build_status(response.json())
 
-    def stream_build_events(
-        self, build_id: str, after_seq: int = 0
-    ) -> Iterator[TemplateBuildEvent]:
+    def stream_build_events(self, build_id: str, after_seq: int = 0) -> Iterator[TemplateBuildEvent]:
         """Stream a build's durable event log as server-sent events.
 
         The stream replays stored events (``seq > after_seq``), then follows
@@ -277,10 +272,12 @@ class Templates:
         )
 
         if on_status:
-            on_status(BuildLogEntry(
-                level="info",
-                message=f"Build started: {build_response.message}",
-            ))
+            on_status(
+                BuildLogEntry(
+                    level="info",
+                    message=f"Build started: {build_response.message}",
+                )
+            )
 
         deadline = time.monotonic() + timeout_secs
         last_phase_raw = ""
@@ -303,9 +300,7 @@ class Templates:
                     final = self.get_build_status(build_id)
                 except Exception:
                     final = None
-                raise TemplateBuildTimeoutError(
-                    build_id, timeout_secs, status=final
-                )
+                raise TemplateBuildTimeoutError(build_id, timeout_secs, status=final)
 
             status = self.get_build_status(build_id)
 
@@ -318,10 +313,12 @@ class Templates:
                     status.progress_percent,
                 )
                 if on_status:
-                    on_status(BuildLogEntry(
-                        level="info",
-                        message=f"Phase: {status.phase} ({status.progress_percent}%)",
-                    ))
+                    on_status(
+                        BuildLogEntry(
+                            level="info",
+                            message=f"Phase: {status.phase} ({status.progress_percent}%)",
+                        )
+                    )
 
             if status.is_terminal:
                 elapsed_s = time.monotonic() - phase_start
@@ -339,29 +336,29 @@ class Templates:
                     else:
                         logger.info("Build %s completed successfully", build_id)
                         if on_status:
-                            on_status(BuildLogEntry(
-                                level="info",
-                                message="Build completed successfully",
-                            ))
+                            on_status(
+                                BuildLogEntry(
+                                    level="info",
+                                    message="Build completed successfully",
+                                )
+                            )
                     return status
 
                 error_msg = status.error or "Unknown build failure"
                 if spinner:
                     spinner.stop()
-                    sys.stderr.write(
-                        f"\r  FAILED: {error_msg} ({fmt_duration(total_s)})\n"
-                    )
+                    sys.stderr.write(f"\r  FAILED: {error_msg} ({fmt_duration(total_s)})\n")
                     sys.stderr.flush()
                 else:
                     logger.error("Build %s failed: %s", build_id, error_msg)
                     if on_status:
-                        on_status(BuildLogEntry(
-                            level="error",
-                            message=f"Build failed: {error_msg}",
-                        ))
-                raise TemplateBuildError(
-                    build_id, error_msg, status=status
-                )
+                        on_status(
+                            BuildLogEntry(
+                                level="error",
+                                message=f"Build failed: {error_msg}",
+                            )
+                        )
+                raise TemplateBuildError(build_id, error_msg, status=status)
 
             current_display = next_display_stage(last_display_label, status.phase)
             if current_display is not None:
@@ -443,9 +440,7 @@ class Templates:
         Returns:
             TemplateSnapshot with snapshot metadata.
         """
-        response = self._make_agents_request(
-            "GET", f"template/{template_id}/snapshot"
-        )
+        response = self._make_agents_request("GET", f"template/{template_id}/snapshot")
         return _parse_snapshot(response.json())
 
     def delete(self, template_id: str) -> TemplateDeleteResponse:

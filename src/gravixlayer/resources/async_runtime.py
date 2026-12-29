@@ -196,7 +196,8 @@ class AsyncRuntimes:
         """Create a new runtime instance.
 
         Args:
-            cloud: Cloud (aws/azure/gcp; falls back to client.cloud if not set)
+            cloud: Cloud for placement (falls back to client.cloud if set;
+                omitted entirely otherwise — the server resolves the default)
             region: Cloud region (falls back to client.region if not set)
             template: Template name or ID to use. Ignored when ``snapshot`` is set
                 unless a non-default template is also passed (then ValueError).
@@ -223,23 +224,20 @@ class AsyncRuntimes:
         """
         if provider is not None and cloud is None:
             cloud = provider
-        resolved_cloud = cloud or self.client.cloud
+        resolved_cloud = (cloud or self.client.cloud).strip()
         resolved_region = region or self.client.region
-        if not resolved_cloud:
-            raise ValueError(
-                "cloud is required. Pass it to create() or set cloud on AsyncGravixLayer client."
-            )
-        if not resolved_region:
-            raise ValueError(
-                "region is required. Pass it to create() or set region on AsyncGravixLayer client."
-            )
         if snapshot and template not in (None, "base-small"):
             raise ValueError("template and snapshot are mutually exclusive")
 
-        data: Dict[str, Any] = {
-            "cloud": resolved_cloud,
-            "region": resolved_region,
-        }
+        data: Dict[str, Any] = {}
+        # Cloud and region share one contract: carried only when the caller
+        # chose one — the endpoint and the body then agree by construction.
+        # Unset, the server resolves the platform default placement: the
+        # default lives in one place and the client never hardcodes it.
+        if resolved_cloud:
+            data["cloud"] = resolved_cloud
+        if resolved_region:
+            data["region"] = resolved_region
         if snapshot:
             data["snapshot"] = snapshot
         else:

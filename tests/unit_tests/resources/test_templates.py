@@ -453,8 +453,10 @@ class TestSyncTemplatesResource:
         assert isinstance(resp, TemplateBuildResponse)
         assert resp.build_id == "build-001"
         body = json.loads(mock_api.calls.last.request.content)
-        assert body["cloud"] == "gravix"
-        assert body["region"] == "us-central-1"
+        # No client placement — the body carries neither dimension; the
+        # server resolves the platform default.
+        assert "cloud" not in body
+        assert "region" not in body
 
     def test_build_with_raw_dict(self, client, mock_api):
         mock_api.post(f"{TMPL_BASE}/build").mock(
@@ -463,8 +465,8 @@ class TestSyncTemplatesResource:
         resp = client.templates.build({"name": "test", "docker_image": "python:3.11"})
         assert resp.build_id == "build-001"
         body = json.loads(mock_api.calls.last.request.content)
-        assert body["cloud"] == "gravix"
-        assert body["region"] == "us-central-1"
+        assert "cloud" not in body
+        assert "region" not in body
 
     def test_build_honours_explicit_placement(self, client, mock_api):
         mock_api.post(f"{TMPL_BASE}/build").mock(
@@ -723,8 +725,8 @@ class TestAsyncTemplatesResource:
             resp = await client.templates.build(TemplateBuilder("test").from_image("python:3.11"))
             assert resp.build_id == "build-001"
             body = json.loads(mock_api.calls.last.request.content)
-            assert body["cloud"] == "gravix"
-            assert body["region"] == "us-central-1"
+            assert "cloud" not in body
+            assert "region" not in body
 
     @pytest.mark.asyncio
     async def test_get_build_status(self, mock_api):

@@ -73,8 +73,32 @@ class TestSyncClientInit:
 
     def test_cloud_region_defaults(self):
         client = GravixLayer(api_key=TEST_API_KEY, base_url=TEST_BASE_URL)
-        assert client.cloud == "gravix"
-        assert client.region == "us-central-1"
+        # No cloud and no region are deliberate defaults: creates carry
+        # neither, and the server resolves the platform default placement —
+        # which lives in exactly one place, never client-side.
+        assert client.cloud == ""
+        assert client.region == ""
+        client.close()
+
+    def test_region_derives_the_endpoint(self):
+        client = GravixLayer(api_key=TEST_API_KEY, region="eu-west-1")
+        assert client.base_url == "https://api.eu-west-1.gravixlayer.ai"
+        assert client.region == "eu-west-1"
+        client.close()
+
+    def test_explicit_base_url_wins_over_region_derivation(self):
+        client = GravixLayer(api_key=TEST_API_KEY, base_url=TEST_BASE_URL, region="eu-west-1")
+        assert client.base_url == TEST_BASE_URL
+        assert client.region == "eu-west-1"
+        client.close()
+
+    def test_region_shape_enforced_on_the_derivation_path(self):
+        with pytest.raises(ValueError, match="region must be"):
+            GravixLayer(api_key=TEST_API_KEY, region="evil.com/x")
+        # …but an explicit endpoint bypasses derivation, so operator-defined
+        # region names outside the cloud shape still pass into create bodies.
+        client = GravixLayer(api_key=TEST_API_KEY, base_url=TEST_BASE_URL, region="custom_Region")
+        assert client.region == "custom_Region"
         client.close()
 
     def test_cloud_region_from_env(self, monkeypatch):
@@ -370,8 +394,14 @@ class TestAsyncClientInit:
         monkeypatch.delenv("GRAVIXLAYER_CLOUD", raising=False)
         monkeypatch.delenv("GRAVIXLAYER_REGION", raising=False)
         c = AsyncGravixLayer(api_key=TEST_API_KEY, base_url=TEST_BASE_URL)
-        assert c.cloud == "gravix"
-        assert c.region == "us-central-1"
+        # Neither dimension is a client default — the server resolves the
+        # platform default placement, in exactly one place.
+        assert c.cloud == ""
+        assert c.region == ""
+
+    def test_region_derives_the_endpoint(self):
+        c = AsyncGravixLayer(api_key=TEST_API_KEY, region="ap-south-1")
+        assert c.base_url == "https://api.ap-south-1.gravixlayer.ai"
 
     def test_base_url_preserves_path(self):
         c = AsyncGravixLayer(api_key=TEST_API_KEY, base_url="https://api.example.com/v1/files")
